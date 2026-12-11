@@ -107,7 +107,7 @@ Items acknowledged and carried forward from v1.1 milestone close:
 | 260730-oa9 | 订单详情页两段式 MD3 布局（初版 2div+40/60grid，后修正为 3 卡堆叠匹配部署版参考） | 2026-07-30 | 7028075→2fdcddd | [260730-oa9-http-localhost-5173-orders-1-1-div-div-m](./quick/260730-oa9-http-localhost-5173-orders-1-1-div-div-m/) |
 | 260807-121 | 季节开关开启时允许为春/夏/秋/冬各选主题（预设+自定义），默认沿用四季预设；持久化至 fc_season_theme_map，首帧 FOUC 引导读 map | 2026-08-06 | 45cc059→d69e4bd | [260807-121-season-theme-selector](./quick/260807-121-season-theme-selector/) |
 | 260807-si7 | 修复3个问题：订单页筛选行排版、my-wishes FAB按钮位置+版本号v1.5.0、管理员重置密码功能 | 2026-08-07 | 33fe7f3→df60643 | [260807-si7-3-1-order-ingredients-2-my-wishes-v1-5-0](./quick/260807-si7-3-1-order-ingredients-2-my-wishes-v1-5-0/) |
-| 261211-ee9 | 修复移动端筛选栏溢出与确认订单日期胶囊错位；新增最高级分组分类(主食/零食/饮品)与点菜入口页(我饿了/我馋了/我渴了/我全都要)，标签按分组归属，全量筛选含分组区块联动，分类管理页分组隔离配置+系统守卫，登录/访客双端一致 | 2026-12-11 | dbed0bc→71fc376 | [261211-ee9-mobile-fix-menu-groups](./quick/261211-ee9-mobile-fix-menu-groups/) |
+| 261211-ee9 | 修复移动端筛选栏溢出与确认订单日期胶囊错位；新增最高级分组分类与点菜入口页；后重构为三级分类体系(L1主食/零食/饮品/食材系统预定，L2维度按分组独立，L3标签)，存量标签自动复制迁移，筛选统一category_ids，菜品表单分组必选，全量模式先选分组再展开，双端一致 | 2026-12-11 | dbed0bc→0f908b7 | [261211-ee9-mobile-fix-menu-groups](./quick/261211-ee9-mobile-fix-menu-groups/) |
 
 ## Performance Metrics
 

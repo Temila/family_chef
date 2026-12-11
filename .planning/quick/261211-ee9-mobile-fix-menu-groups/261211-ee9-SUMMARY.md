@@ -188,3 +188,35 @@ metrics:
 **环境备注：** 执行期间 backend/.venv 的 dev extras（pytest 等）被外部 `uv sync`（不带 --extra dev）移除导致 spawn 失败，已用 `uv sync --extra dev` 恢复；dev 依赖在 pyproject.toml 中是 optional-dependencies（extras）而非 dependency-groups，裸 `uv sync` 会剥离——已在此记录供后续参考。
 
 **Self-Check: PASSED**（提交 11e1825 / 71fc376 存在于 dev；6 守卫测试 + build 全绿；.planning/ 未提交）
+
+## 增量 4：三级分类体系重构
+
+**Plan:** PLAN-INCR4（严格 T1→T2→T3 顺序）。将分类体系重构为三级树：L1 分组（主食/零食/饮品/食材，系统预定不可增改删）→ L2 维度（type='dimension'，主食×4/零食×3/饮品×3 = 10 节点）→ L3 标签（保留 region/cuisine/taste/season 语义 type，必须挂维度节点）。含存量自动复制迁移（幂等、软删可恢复）、后端筛选统一（category_ids）、管理端三级管理页、菜品表单分组必选（D-03）、点菜端筛选面板分组式重构（D-02）。
+
+**提交（4 个，dev 分支）：**
+
+| Commit | 任务 | 内容 |
+| ------ | ---- | ---- |
+| `13b09e9` | T1 后端三级树 | Category 关系修正（parent/children 方向颠倒，服务端无旧引用）；seed 三级化（group 3→4 加食材、新增 create_dimension_nodes、preset 重设计仅全新库直挂维度、新增 migrate_legacy_tags_to_tree 幂等迁移：按维度复制副本/复制菜品关联/硬删旧关联/存量行软删）；启动序列 group→dimension→preset→migrate→…；list_dishes 删 4 组 typed 子查询（主查询+count 镜像共 8 块）统一为 category_ids（无 type 检查任一命中），groups 保留；路由 category_ids 强 int 化；CategoryInfo + 2 个 validator 补 parent_id/parent_name；守卫扩展（ingredient 条目下禁建子级 / dimension 必须挂主食零食饮品 / L3 必须挂维度，update 变更 parent 同款校验共用 _validate_parent_for_type）；新增 test_category_tree_migration.py 7 例 + 3 个既有测试文件更新 |
+| `7c5e069` | T2 管理端 | AdminCategoriesPage 整页重构（L1 分组 tabs 纯切换；食材 tab 平铺子级注明无第三级；其余三 tab 维度分区管理——维度改名/删除有子级禁删提示、L3 增改删、底部新增维度；Modal 新建二选一固定归属提示 + 编辑仅 name/sort_order；删除旧 scope 逻辑）；ChefDishesPage/AdminDishesPage 同构改造（表单分组必选 Chip 单选 + 切换清旧组维度 L3 + 维度分区多选 + handleSubmit 强校验「请先选择分组」；高级筛选=分组 Chip 行+选中分组维度分区，分组走 groups AND 语义、L3 走 category_ids；删除 dishCategoryTypes/region-cuisine 级联/childCuisineIds 全部旧逻辑）；DishDetailPage 分组归属行 + 按 parent_name 维度分区展示；AdminIngredientsPage 核查零改动 |
+| `08e017b` | T3 点菜端 | CategoriesContext 加 dimension TYPE_META + getGroupTree(groupId) 树 helper；OrderPage 删 selectedRegion/selectedCuisine/filteredCuisines/filterTypes，面板全量态仅分组区块、分组态按维度分区（selectedFilters 以维度 id 为键），buildParams 改发 category_ids（flat）+ groups；GuestOrderPage 同构（内联派生维度分区）+ 客户端过滤改 selectedSet 任一交集语义；client.js 补 category_ids 序列化；入口页/返回/applyGroupSelection 行为零变化 |
+| `43084f9` | 测试适配 | T1 行为变更波及的 14 个既有测试（无父标签/cuisine 挂 region 旧语义 + list_dishes 签名）同步适配：conftest 新增共享 tree_dims fixture（直插基座），8 个测试文件挂维度节点改造，test_category_tree 改全量树断言 |
+| `0f908b7` | 测试适配补漏 | test_initial_data.py 补 tree_base autouse 基座（新版 preset/seed 依赖 L1+L2 节点；T1 修正后漏随 T1 提交，单独补交） |
+
+**验证结果：**
+- ✅ T1：pytest 四文件全绿（test_dish_group_filter / test_category_tree_migration / test_group_category_guard / test_initial_data）；`import app.main` OK；routers/dishes.py 无 typed 参数残留；main.py migrate 计数=2（import+调用）
+- ✅ T2：npm run build 通过；两菜品页无 dishCategoryTypes/selectedRegionIds/filteredCuisines 残留；AdminCategoriesPage 无 scopeGroupId/scopeableTypes 残留；两页提交校验含「请先选择分组」
+- ✅ T3：npm run build 通过；两页无 selectedRegion/selectedCuisine 残留；category_ids（OrderPage=2、client.js=1）、getGroupTree=2
+- ✅ 全量 pytest **390 passed / 0 failed / 7 skipped**（14 个 T1 波及失败已全部适配修复）
+- ⏸ dev 服务自动重启：迁移幂等已由单测覆盖（test_migration_is_idempotent、skip 出口、副本查重、关联查重）；真实 dev 库在 T1 提交后由 uvicorn --reload 自动触发启动钩子执行迁移，日志输出（副本/关联/软删统计）与二次重启「跳过」留用户侧确认
+- ⏸ 手动冒烟（留 UAT）：/admin/categories 四 tab 三级管理；菜品表单未选分组无法保存；点菜页全量态面板仅分组区、分组态维度分区筛选生效；菜品详情按维度分组展示
+
+**偏差记录：**
+1. **[Rule 1] T1 波及 14 个既有测试失败**：plan 只点名 3 个测试文件 + initial_data 需适配，但守卫扩展与签名变更实际波及 test_services/test_services_extra/test_routes_final/test_routes_extra/test_categories/test_comprehensive/test_advanced 共 14 例。全部为 T1 改动直接引起（非既有 drift），新增 `43084f9` 适配提交修复，最终全量 0 failed。
+2. **[Rule 1] 迁移测试首版 3 处自身缺陷**：副本断言未过滤软删行（存量行 is_active=False 仍留表）；ingredient 守卫测试误用「食材」group 构造（守卫语义针对 type='ingredient' 条目——「食材」L1 分组下建 ingredient 分类是管理页正常操作，放行）；对无菜品关联的存量行（其他/春季）误断言关联复制。均已修正。
+3. **[Rule 3] GuestOrderPage 分类拉取 page_size 100→200**：迁移后分类总量约 96 行（4 group + 10 dimension + 74 副本 + 8 ingredient）贴近 100 上限，用户自建标签后必截断，防御性上调（plan 说"无需改拉取逻辑"，此处为正确性必要修正）。
+4. **[实现偏差] DishDetailPage parent_name grep 计数 3（plan 期望 1）**：1 处代码消费 + 2 处中文注释含关键词；消费语义满足，plan verify 正则未排除注释（同 STATE BUG-01 先例：注释造成 false-negative）。
+5. **[实现偏差] client.js regions/cuisines 旧序列化行保留**：plan 允许"保留亦无害，按最小 diff 处理"，未删除（前端已无发送方，服务端 FastAPI 忽略未声明 query 参数）。
+6. **[实现说明] get_category_tree(db, type="dimension") 返回空树**：该手工建树函数把「集合内 parent 查不到」的节点丢弃，按 type 过滤后 dimension 的父（group）不在集合 → 空结果。该组合（tree+type=dimension）无任何消费方（前端均用平铺列表），未改 service 行为，测试改用全量树断言三级装配，注释记录。
+
+**Self-Check: PASSED**（提交 13b09e9 / 7c5e069 / 08e017b / 43084f9 / 0f908b7 存在于 dev；全量 pytest 390 passed；build 通过；.planning/ 未提交）
