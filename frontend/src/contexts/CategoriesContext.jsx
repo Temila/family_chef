@@ -12,6 +12,7 @@ const TYPE_META = {
   season: { label: '季节', icon: '🌤️' },
   ingredient: { label: '食材分类', icon: '🥬' },
   group: { label: '分组', icon: '🍽️' },
+  dimension: { label: '维度', icon: '🗂️' },
 };
 
 export const CategoriesProvider = ({ children }) => {
@@ -52,12 +53,23 @@ export const CategoriesProvider = ({ children }) => {
     return Array.from(seen.entries()).map(([key, meta]) => ({ key, ...meta }));
   }, [allCategories]);
 
+  // 三级树 helper：返回某 L1 分组下的 [{ dimension, children }] 结构
+  // （dimension = 该组的 L2 维度节点；children = 维度下的 L3 标签，按 parent_id 归组）
+  const getGroupTree = useCallback((groupId) => {
+    const dimensions = allCategories.filter(c => c.type === 'dimension' && c.parent_id === groupId);
+    return dimensions.map(dimension => ({
+      dimension,
+      children: allCategories.filter(c => c.parent_id === dimension.id),
+    }));
+  }, [allCategories]);
+
   const value = {
     allCategories,
     loading,
     getByType,
     getTypeMeta,
     categoryTypes,
+    getGroupTree,
     reload: loadCategories,
   };
 

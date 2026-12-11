@@ -42,8 +42,6 @@ export default function GuestOrderPage() {
   const [orderSummary, setOrderSummary] = useState(null);
   const [chefName, setChefName] = useState('');
   const [searchQuery, setSearchQuery] = useState('');
-  const [selectedRegion, setSelectedRegion] = useState(null);
-  const [selectedCuisine, setSelectedCuisine] = useState(null);
   const [selectedFilters, setSelectedFilters] = useState({});
   const [showFilters, setShowFilters] = useState(false);
   const [cartExpanded, setCartExpanded] = useState(false);
@@ -56,7 +54,8 @@ export default function GuestOrderPage() {
   useEffect(() => {
     (async () => {
       try {
-        const catRes = await fetch('/api/categories?page=1&page_size=100');
+        // 三级树后分类总量增大（4 分组 + 10 维度 + 全量 L3 副本），page_size 上调防截断
+        const catRes = await fetch('/api/categories?page=1&page_size=200');
         const catText = await catRes.text();
         if (catText) {
           const catData = JSON.parse(catText);
@@ -129,28 +128,19 @@ export default function GuestOrderPage() {
     categoryTypes[type].push(cat);
   }
 
-  const regions = categoryTypes.region || [];
-  const cuisines = categoryTypes.cuisine || [];
-  const filteredCuisines = selectedRegion
-    ? cuisines.filter(c => c.parent_id === selectedRegion)
-    : cuisines;
-  // group 为入口页专用分组维度，不进高级筛选面板
-  const filterTypes = Object.keys(categoryTypes).filter(t => !['region', 'cuisine', 'ingredient', 'group'].includes(t));
-
-  const typeLabels = { region: '种类', cuisine: '菜系', taste: '口味', season: '季节', ingredient: '食材', group: '分组', other: '其他' };
+  const typeLabels = { region: '种类', cuisine: '菜系', taste: '口味', season: '季节', ingredient: '食材', group: '分组', dimension: '维度', other: '其他' };
 
   const groups = categoryTypes.group || [];
-  const currentGroupName = activeGroupId
-    ? (groups.find(g => g.id === activeGroupId)?.name ?? '全部菜品')
-    : '全部菜品';
+  // 当前分组下的维度分区（内联派生树，与该页自足架构一致）：dimensions + 其 L3 children
+  const activeDimensions = activeGroupId
+    ? (categoryTypes.dimension || []).filter(d => d.parent_id === activeGroupId)
+    : [];
 
-  // 共享分组切换逻辑：换分组必须清空标签/种类/菜系（不同分组标签体系不同，遗留选择会产生矛盾结果）。
+  // 共享分组切换逻辑：换分组必须清空标签筛选（不同分组标签体系不同，遗留选择会产生矛盾结果）。
   // 纯前端状态，无重新请求（客户端过滤由 filteredDishes 的 activeGroupId 分支完成）。
   const applyGroupSelection = (groupId) => {
     setActiveGroupId(groupId);
     setSelectedFilters({});
-    setSelectedRegion(null);
-    setSelectedCuisine(null);
   };
 
   // 入口页选择分组（「我全都要」传 null）→ 进入分组菜单
@@ -165,6 +155,17 @@ export default function GuestOrderPage() {
     setStage('pick');
   };
 
+  // 维度分区标签 toggle（selectedFilters 以维度节点 id 为键）
+  const toggleDimensionTag = (dimId, catId) => {
+    setSelectedFilters(prev => {
+      const arr = prev[dimId] || [];
+      return {
+        ...prev,
+        [dimId]: arr.includes(catId) ? arr.filter(v => v !== catId) : [...arr, catId],
+      };
+    });
+  };
+
   const filteredDishes = dishes.filter(dish => {
     if (searchQuery) {
       const q = searchQuery.toLowerCase();
@@ -175,12 +176,9 @@ export default function GuestOrderPage() {
     const dishCatIds = (dish.categories || []).map(c => c.id);
     // 分组过滤：未归属当前分组的菜品只在「我全都要」全量菜单中出现
     if (activeGroupId && !dishCatIds.includes(activeGroupId)) return false;
-    if (selectedRegion && !dishCatIds.includes(selectedRegion)) return false;
-    if (selectedCuisine && !dishCatIds.includes(selectedCuisine)) return false;
-    for (const t of filterTypes) {
-      const ids = selectedFilters[t] || [];
-      if (ids.length > 0 && !ids.some(id => dishCatIds.includes(id))) return false;
-    }
+    // 标签过滤：已选 L3 与菜品分类有任一交集即保留（与服务端 category_ids IN 语义对齐）
+    const selectedSet = new Set(Object.values(selectedFilters).flat());
+    if (selectedSet.size > 0 && !dishCatIds.some(id => selectedSet.has(id))) return false;
     return true;
   });
 
@@ -373,77 +371,19 @@ export default function GuestOrderPage() {
             </div>
           )}
 
-          {regions.length > 0 && (
-            <div className="filter-section">
-              <div className="filter-section-label">{typeLabels.region}</div>
-              <div style={{ display: 'flex', flexWrap: 'wrap', gap: 'var(--md-spacing-2)', padding: '0 0 var(--md-spacing-1)'}}>
-                <Chip variant="filter" selected={!selectedRegion}
-                  
-                  onClick={() => { setSelectedRegion(null); setSelectedCuisine(null); }}
-                >
-                  全部
-                </Chip>
-                {regions.map(r => (
-                  <Chip variant="filter" selected={selectedRegion === r.id}
-                    key={r.id}
-                    
-                    onClick={() => { setSelectedRegion(r.id); setSelectedCuisine(null); }}
-                  >
-                    {r.name}
-                  </Chip>
-                ))}
-              </div>
-            </div>
-          )}
-
-          {filteredCuisines.length > 0 && (
-            <div className="filter-section">
-              <div className="filter-section-label">{typeLabels.cuisine}</div>
-              <div style={{ display: 'flex', flexWrap: 'wrap', gap: 'var(--md-spacing-2)', padding: '0 0 var(--md-spacing-1)'}}>
-                <Chip variant="filter" selected={!selectedCuisine}
-                  
-                  onClick={() => setSelectedCuisine(null)}
-                >
-                  全部
-                </Chip>
-                {filteredCuisines.map(c => (
-                  <Chip variant="filter" selected={selectedCuisine === c.id}
-                    key={c.id}
-                    
-                    onClick={() => setSelectedCuisine(c.id)}
-                  >
-                    {c.name}
-                  </Chip>
-                ))}
-              </div>
-            </div>
-          )}
-
-          {filterTypes.map(t => {
-            const allItems = categoryTypes[t] || [];
-            // 标签按当前分组隔离：全局标签（parent_id 为 null）或归属当前分组的标签才显示
-            const items = activeGroupId
-              ? allItems.filter(cat => !cat.parent_id || cat.parent_id === activeGroupId)
-              : allItems;
-            if (items.length === 0) return null;
-            const selectedArr = selectedFilters[t] || [];
+          {/* 分组态：按当前分组的维度分区展示 L3 标签（selectedFilters 以维度节点 id 为键） */}
+          {activeGroupId && activeDimensions.map(dim => {
+            const children = categories.filter(c => c.parent_id === dim.id);
+            if (children.length === 0) return null;
             return (
-              <div className="filter-section" key={t}>
-                <div className="filter-section-label">{typeLabels[t] || t}</div>
+              <div className="filter-section" key={dim.id}>
+                <div className="filter-section-label">{dim.name}</div>
                 <div style={{ display: 'flex', flexWrap: 'wrap', gap: 'var(--md-spacing-2)', padding: '0 0 var(--md-spacing-1)'}}>
-                  {items.map(item => (
-                    <Chip variant="filter" selected={selectedArr.includes(item.id)}
+                  {children.map(item => (
+                    <Chip variant="filter" selected={(selectedFilters[dim.id] || []).includes(item.id)}
                       key={item.id}
-                      
-                      onClick={() => {
-                        setSelectedFilters(prev => {
-                          const arr = prev[t] || [];
-                          return {
-                            ...prev,
-                            [t]: arr.includes(item.id) ? arr.filter(v => v !== item.id) : [...arr, item.id],
-                          };
-                        });
-                      }}
+
+                      onClick={() => toggleDimensionTag(dim.id, item.id)}
                     >
                       {item.name}
                     </Chip>
