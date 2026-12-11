@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, useMemo } from 'react';
 import { useToast } from '../contexts/ToastContext';
 import { useCategories } from '../contexts/CategoriesContext';
 import api from '../api/client';
@@ -20,11 +20,23 @@ export default function AdminCategoriesPage() {
   const [categories, setCategories] = useState([]);
   const [allCategories, setAllCategories] = useState([]);
   const [loading, setLoading] = useState(true);
-  const types = categoryTypes();
+  // group 为系统 seed 管理的分组分类（主食/零食/饮品），管理页不列出、不可手动管理
+  const types = categoryTypes().filter(t => t.key !== 'group');
   const [activeType, setActiveType] = useState(types.length > 0 ? types[0].key : 'region');
   const [showModal, setShowModal] = useState(false);
   const [editingItem, setEditingItem] = useState(null);
   const [form, setForm] = useState({ name: '', parent_id: '', sort_order: 0 });
+
+  // 配置分组筛选作用域（null=全部）：仅对可按分组隔离的类型显示，与点菜页高级筛选作用域一致
+  const [scopeGroupId, setScopeGroupId] = useState(null);
+
+  // 可按分组隔离的类型：categoryTypes() 排除 cuisine/ingredient/region/group（对齐点菜页 filterTypes 写法）；
+  // cuisine 的父槽位被种类层级占用，region/ingredient 不参与分组隔离，group 自身不在管理页出现
+  const scopeableTypes = useMemo(() => categoryTypes().filter(t => !['cuisine', 'ingredient', 'region', 'group'].includes(t.key)), [categoryTypes]);
+  const scopeActive = scopeableTypes.some(t => t.key === activeType);
+
+  // 分组 Chip 数据源（系统 seed 的三个分组分类）
+  const groups = allCategories.filter(c => c.type === 'group');
 
   const loadAllCategories = useCallback(async () => {
     try {
@@ -39,8 +51,11 @@ export default function AdminCategoriesPage() {
   }, [showToast]);
 
   const filterCategories = useCallback(() => {
-    setCategories(allCategories.filter(c => c.type === activeType));
-  }, [allCategories, activeType]);
+    // 配置分组作用域：scope 生效时只显示归属该分组的标签（parent_id 匹配）
+    setCategories(allCategories.filter(c =>
+      c.type === activeType && (!scopeGroupId || c.parent_id === scopeGroupId)
+    ));
+  }, [allCategories, activeType, scopeGroupId]);
 
   useEffect(() => {
     // queueMicrotask 规避 set-state-in-effect
@@ -54,7 +69,8 @@ export default function AdminCategoriesPage() {
 
   const openCreate = () => {
     setEditingItem(null);
-    setForm({ name: '', parent_id: '', sort_order: 0 });
+    // 配置分组作用域生效时，新建标签自动归属当前分组（表单中父分组选择器隐藏，显示固定归属提示）
+    setForm({ name: '', parent_id: scopeGroupId ? scopeGroupId : '', sort_order: 0 });
     setShowModal(true);
   };
 
@@ -77,7 +93,8 @@ export default function AdminCategoriesPage() {
       const data = {
         name: form.name,
         type: activeType,
-        parent_id: form.parent_id ? parseInt(form.parent_id) : null,
+        // 配置分组作用域生效时锁定归属为当前分组（新建预置 + 编辑锁定）
+        parent_id: scopeGroupId ? scopeGroupId : (form.parent_id ? parseInt(form.parent_id) : null),
         sort_order: form.sort_order || 0,
       };
 
@@ -132,13 +149,34 @@ export default function AdminCategoriesPage() {
         {types.map(t => (
           <Chip variant="filter" selected={activeType === t.key}
             key={t.key}
-            
-            onClick={() => setActiveType(t.key)}
+
+            onClick={() => { setActiveType(t.key); setScopeGroupId(null); }}
           >
             {t.icon} {t.label}
           </Chip>
         ))}
       </div>
+
+      {scopeActive && groups.length > 0 && (
+        /* 配置分组筛选行：仅对可按分组隔离的类型显示（口味/季节及未来新标签类型），
+           将三个分组的标签配置完全独立开（全部=该类型全部标签） */
+        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 'var(--md-spacing-2)', padding: '0 var(--md-spacing-4) var(--md-spacing-3)'}}>
+          <Chip variant="filter" selected={!scopeGroupId}
+            onClick={() => setScopeGroupId(null)}
+          >
+            全部
+          </Chip>
+          {groups.map(g => (
+            <Chip variant="filter" selected={scopeGroupId === g.id}
+              key={g.id}
+
+              onClick={() => setScopeGroupId(g.id)}
+            >
+              {g.name}
+            </Chip>
+          ))}
+        </div>
+      )}
 
       {loading ? (
         <Loading />
@@ -153,6 +191,7 @@ export default function AdminCategoriesPage() {
                   <th>名称</th>
                   <th>类型</th>
                   {activeType === 'cuisine' && <th>所属种类</th>}
+                  {scopeActive && <th>所属分组</th>}
                   <th>排序</th>
                   <th>状态</th>
                   <th>操作</th>
@@ -166,6 +205,8 @@ export default function AdminCategoriesPage() {
                       <td style={{ fontWeight: 600 }}>{item.name}</td>
                       <td>{getTypeMeta(item.type).label}</td>
                       {activeType === 'cuisine' && <td>{parent ? parent.name : '-'}</td>}
+                      {/* 可隔离类型的 parent 即分组归属（全部模式下也能看到标签归属哪个分组） */}
+                      {scopeActive && <td>{parent ? parent.name : '-'}</td>}
                       <td>{item.sort_order}</td>
                       <td><Icon name={item.is_active ? 'check' : 'close'} size={18} /></td>
                       <td>
@@ -198,7 +239,7 @@ export default function AdminCategoriesPage() {
                         <div style={{ fontWeight: 600 }}>{item.name}</div>
                         <div style={{ fontSize: '0.8rem', color: 'var(--md-color-on-surface-variant)' }}>
                           {getTypeMeta(item.type).label}
-                          {parent ? ` · ${parent.name}` : ''}
+                          {parent ? ` · ${scopeActive ? '归属分组: ' : ''}${parent.name}` : ''}
                         </div>
                       </div>
                     </div>
@@ -236,7 +277,13 @@ export default function AdminCategoriesPage() {
             onChange={(e) => setForm({ ...form, name: e.target.value })}
             placeholder="输入分类名称"
           />
-          {parentOptions.length > 0 && (
+          {scopeGroupId && (
+            /* 配置分组作用域生效：固定归属提示（新建/编辑自动归属当前分组，父分组选择器隐藏） */
+            <div style={{ marginBottom: 'var(--md-spacing-4)', fontSize: '0.85rem', color: 'var(--md-color-on-surface-variant)' }}>
+              归属分组：{groups.find(g => g.id === scopeGroupId)?.name ?? '-'}
+            </div>
+          )}
+          {!scopeGroupId && parentOptions.length > 0 && (
             /* SC-10: select 保留 .form-input */
             <div style={{ marginBottom: 'var(--md-spacing-4)'}}>
               <label style={{ display: 'block', fontSize: '0.85rem', fontWeight: 500, color: 'var(--md-color-on-surface-variant)', marginBottom: 'var(--md-spacing-1)'}}>
