@@ -7,7 +7,24 @@ from app.models.category import Category
 
 class CategoryService:
     """分类服务"""
-    
+
+    @staticmethod
+    def _validate_parent_for_type(parent: Optional["Category"], category_type: str) -> None:
+        """三级树 parent 类型守卫（create/update 共用，ValueError → 路由 400）。
+
+        - 任何分类不得挂在食材分类（type=ingredient）下
+        - 维度（type=dimension）必须挂在主食/零食/饮品分组（食材分组无维度体系）
+        - 标签（region/cuisine/taste/season）必须挂在维度节点下
+        """
+        if parent and parent.type == "ingredient":
+            raise ValueError("食材分类下不允许创建子分类")
+        if category_type == "dimension":
+            if not parent or parent.type != "group" or parent.name == "食材":
+                raise ValueError("维度必须归属主食/零食/饮品分组")
+        if category_type in ("region", "cuisine", "taste", "season"):
+            if not parent or parent.type != "dimension":
+                raise ValueError("标签必须归属维度分类")
+
     @staticmethod
     async def get_category_by_id(db: AsyncSession, category_id: int) -> Optional[Category]:
         """根据 ID 获取分类"""
@@ -74,16 +91,18 @@ class CategoryService:
         sort_order: int = 0,
     ) -> Category:
         """创建分类"""
-        # 守卫：分组分类（主食/零食/饮品）由系统 seed 管理，不允许手动创建
+        # 守卫：分组分类（主食/零食/饮品/食材）由系统 seed 管理，不允许手动创建
         if category_type == "group":
             raise ValueError("分组分类由系统管理，不允许手动创建")
 
-        # 检查父分类是否存在
+        # 三级树 parent 校验（存在性 + 类型规则）
+        parent = None
         if parent_id:
             parent = await CategoryService.get_category_by_id(db, parent_id)
             if not parent:
                 raise ValueError(f"父分类 {parent_id} 不存在")
-        
+        CategoryService._validate_parent_for_type(parent, category_type)
+
         category = Category(
             name=name,
             type=category_type,
@@ -117,15 +136,22 @@ class CategoryService:
         if category_type == "group":
             raise ValueError("不允许将分类改为分组类型")
 
+        # 三级树守卫：请求变更 parent_id 时按 create 同款规则校验新 parent 类型
+        # （final_type 取请求值，未变更时取现有 type；parent_id 显式传空同样走校验，标签不允许无父）
+        final_type = category_type if category_type is not None else category.type
+        new_parent = None
+        if parent_id is not None:
+            if parent_id:
+                new_parent = await CategoryService.get_category_by_id(db, parent_id)
+                if not new_parent:
+                    raise ValueError(f"父分类 {parent_id} 不存在")
+            CategoryService._validate_parent_for_type(new_parent, final_type)
+
         if name is not None:
             category.name = name
         if category_type is not None:
             category.type = category_type
         if parent_id is not None:
-            if parent_id:
-                parent = await CategoryService.get_category_by_id(db, parent_id)
-                if not parent:
-                    raise ValueError(f"父分类 {parent_id} 不存在")
             category.parent_id = parent_id
         if sort_order is not None:
             category.sort_order = sort_order

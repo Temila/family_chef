@@ -110,25 +110,41 @@ async def test_delete_group_category_rejected(client, admin_token, group_categor
 # ========== 普通 taste 标签 CRUD 不受影响 ==========
 
 @pytest.mark.asyncio
-async def test_taste_crud_unaffected(client, admin_token, group_categories):
-    """普通 taste 标签的创建/更新/删除照常工作（守卫不误伤）。"""
+async def test_taste_crud_unaffected(client, admin_token, group_categories, db):
+    """挂维度节点的 taste 标签创建/更新/删除照常工作（守卫不误伤正常 CRUD）。
+
+    三级树守卫后标签必须挂维度分类（无父 taste 会被 400），此处挂「主食.口味」走完整 CRUD。
+    """
+    from app.initial_data import create_dimension_nodes
+
+    await create_dimension_nodes()
+
+    res = await db.execute(
+        select(Category).where(
+            Category.type == "dimension",
+            Category.name == "口味",
+            Category.parent_id == group_categories["主食"],
+        )
+    )
+    zhushi_taste = res.scalar_one()
     headers = {"Authorization": f"Bearer {admin_token}"}
 
-    # 创建
+    # 创建（挂维度）
     res = await client.post(
         "/api/categories",
-        json={"name": "微辣", "type": "taste"},
+        json={"name": "微辣", "type": "taste", "parent_id": zhushi_taste.id},
         headers=headers,
     )
     assert res.status_code == 201
     created = res.json()
     assert created["name"] == "微辣"
     assert created["type"] == "taste"
+    assert created["parent_id"] == zhushi_taste.id
 
-    # 更新
+    # 更新（仅改名，不传 type/parent）
     res = await client.put(
         f"/api/categories/{created['id']}",
-        json={"name": "中辣", "type": "taste"},
+        json={"name": "中辣"},
         headers=headers,
     )
     assert res.status_code == 200
@@ -142,12 +158,29 @@ async def test_taste_crud_unaffected(client, admin_token, group_categories):
 # ========== scope 归属链路自检 ==========
 
 @pytest.mark.asyncio
-async def test_taste_with_group_parent_created(client, admin_token, group_categories):
-    """taste 标签挂 group 父分类创建成功（模拟管理端 scope=主食 新建 → parent_id === 主食 id）。"""
+async def test_taste_with_dimension_parent_created(client, admin_token, group_categories, db):
+    """taste 标签挂「主食.种类」维度节点创建成功（三级树契约：parent_id === 维度节点 id）。
+
+    三级树守卫生效后 taste 挂 group 父分类会被 400（标签必须归属维度分类），
+    归属链路改为：维度节点（主食.种类）→ L3 标签。
+    """
+    from app.initial_data import create_dimension_nodes
+
+    await create_dimension_nodes()
+
+    res = await db.execute(
+        select(Category).where(
+            Category.type == "dimension",
+            Category.name == "种类",
+            Category.parent_id == group_categories["主食"],
+        )
+    )
+    zhushi_kind = res.scalar_one()
+
     res = await client.post(
         "/api/categories",
-        json={"name": "米线", "type": "taste", "parent_id": group_categories["主食"]},
+        json={"name": "米线", "type": "taste", "parent_id": zhushi_kind.id},
         headers={"Authorization": f"Bearer {admin_token}"},
     )
     assert res.status_code == 201
-    assert res.json()["parent_id"] == group_categories["主食"]
+    assert res.json()["parent_id"] == zhushi_kind.id

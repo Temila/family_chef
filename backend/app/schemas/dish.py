@@ -44,7 +44,9 @@ class CategoryInfo(BaseModel):
     id: int
     name: str
     type: str
-    
+    parent_id: Optional[int] = None
+    parent_name: Optional[str] = None  # 维度节点名（三级树 L2，用于详情页按维度分组展示）
+
     class Config:
         from_attributes = True
 
@@ -117,7 +119,9 @@ class DishListResponse(BaseModel):
     def map_dish_categories(cls, v):
         if v and hasattr(v[0], 'category_id'):
             return [
-                {'id': dc.category.id, 'name': dc.category.name, 'type': dc.category.type}
+                {'id': dc.category.id, 'name': dc.category.name, 'type': dc.category.type,
+                 'parent_id': dc.category.parent_id,
+                 'parent_name': dc.category.parent.name if dc.category.parent else None}
                 for dc in v if dc.category is not None
             ]
         return v
@@ -157,7 +161,9 @@ class DishDetailResponse(BaseModel):
     def map_categories(cls, v):
         if v and hasattr(v[0], 'category_id'):
             return [
-                {'id': dc.category.id, 'name': dc.category.name, 'type': dc.category.type}
+                {'id': dc.category.id, 'name': dc.category.name, 'type': dc.category.type,
+                 'parent_id': dc.category.parent_id,
+                 'parent_name': dc.category.parent.name if dc.category.parent else None}
                 for dc in v if dc.category is not None
             ]
         return v

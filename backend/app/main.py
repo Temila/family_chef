@@ -274,15 +274,19 @@ async def startup():
 
     from app.initial_data import (
         create_initial_data,
+        create_dimension_nodes,
         create_group_categories,
         create_preset_categories,
         create_preset_ingredients,
         create_seed_test_dishes,
+        migrate_legacy_tags_to_tree,
     )
 
     await create_initial_data()
-    await create_preset_categories()
     await create_group_categories()
+    await create_dimension_nodes()
+    await create_preset_categories()
+    await migrate_legacy_tags_to_tree()
     await create_preset_ingredients()
     await create_seed_test_dishes()
 

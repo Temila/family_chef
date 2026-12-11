@@ -49,7 +49,7 @@ def patch_session_factory(monkeypatch):
 
 @pytest.mark.asyncio
 async def test_create_group_categories_idempotent(db):
-    """调用两次后 group 分类恰为 3 条（主食/零食/饮品），parent_id 全为 None。"""
+    """调用两次后 group 分类恰为 4 条（主食/零食/饮品/食材），parent_id 全为 None。"""
     await create_group_categories()
     await create_group_categories()  # 第二次：应整体跳过，不重复插入
 
@@ -58,8 +58,8 @@ async def test_create_group_categories_idempotent(db):
     )
     groups = res.scalars().all()
 
-    assert len(groups) == 3
-    assert {g.name for g in groups} == {"主食", "零食", "饮品"}
+    assert len(groups) == 4
+    assert {g.name for g in groups} == {"主食", "零食", "饮品", "食材"}
     for g in groups:
         assert g.parent_id is None
 

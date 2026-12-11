@@ -61,34 +61,56 @@ async def create_initial_data():
 
 
 async def create_preset_categories():
+    """预置分类（三级树版）：仅全新库（除 group/dimension 外无任何分类）时执行。
+
+    存量库（已有平铺标签）不走此函数，由 migrate_legacy_tags_to_tree() 自动复制迁移。
+    预置逻辑：region/taste/season 预置列表创建为 L3（保留语义 type，parent=主食对应维度节点），
+    cuisine 预置列表 parent=主食.菜系 维度节点；删除旧的「region 全局行 + cuisine 挂 region」平铺逻辑。
+    """
     from app.models.category import Category
 
     async with async_session_factory() as session:
         result = await session.execute(select(Category))
         existing = result.scalars().all()
 
-        if existing:
-            print("✅ 分类数据已存在，跳过初始化")
+        # 除 group/dimension 外已有任何分类 → 存量库，交给迁移函数处理
+        non_system = [c for c in existing if c.type not in ("group", "dimension")]
+        if non_system:
+            print("✅ 存在存量标签分类，预置跳过（交由迁移函数处理）")
             return
 
-        preset_categories = [
-            {"name": "中餐", "type": "region", "parent_id": None},
-            {"name": "西餐", "type": "region", "parent_id": None},
-            {"name": "日料", "type": "region", "parent_id": None},
-            {"name": "印度菜", "type": "region", "parent_id": None},
-            {"name": "东南亚菜", "type": "region", "parent_id": None},
-            {"name": "黑暗料理界", "type": "region", "parent_id": None},
-            {"name": "其他", "type": "region", "parent_id": None},
+        # 取 L1 分组与主食下的 L2 维度节点 id 映射
+        result = await session.execute(select(Category).where(Category.type == "group"))
+        group_ids = {c.name: c.id for c in result.scalars().all()}
+        zhushi_id = group_ids.get("主食")
+        result = await session.execute(
+            select(Category).where(Category.type == "dimension", Category.parent_id == zhushi_id)
+        )
+        dim_ids = {c.name: c.id for c in result.scalars().all()}
 
-            {"name": "辣", "type": "taste", "parent_id": None},
-            {"name": "甜", "type": "taste", "parent_id": None},
-            {"name": "酸", "type": "taste", "parent_id": None},
-            {"name": "清淡", "type": "taste", "parent_id": None},
+        if not zhushi_id or not dim_ids:
+            print("⚠️  主食分组或其维度节点不存在，跳过预置分类")
+            return
 
-            {"name": "春季", "type": "season", "parent_id": None},
-            {"name": "夏季", "type": "season", "parent_id": None},
-            {"name": "秋季", "type": "season", "parent_id": None},
-            {"name": "冬季", "type": "season", "parent_id": None},
+        # 预置 L3 标签：region/taste/season → 主食对应维度； cuisine → 主食.菜系
+        preset_tags = [
+            {"name": "中餐", "type": "region", "parent_id": dim_ids.get("种类")},
+            {"name": "西餐", "type": "region", "parent_id": dim_ids.get("种类")},
+            {"name": "日料", "type": "region", "parent_id": dim_ids.get("种类")},
+            {"name": "印度菜", "type": "region", "parent_id": dim_ids.get("种类")},
+            {"name": "东南亚菜", "type": "region", "parent_id": dim_ids.get("种类")},
+            {"name": "黑暗料理界", "type": "region", "parent_id": dim_ids.get("种类")},
+            {"name": "其他", "type": "region", "parent_id": dim_ids.get("种类")},
+
+            {"name": "辣", "type": "taste", "parent_id": dim_ids.get("口味")},
+            {"name": "甜", "type": "taste", "parent_id": dim_ids.get("口味")},
+            {"name": "酸", "type": "taste", "parent_id": dim_ids.get("口味")},
+            {"name": "清淡", "type": "taste", "parent_id": dim_ids.get("口味")},
+
+            {"name": "春季", "type": "season", "parent_id": dim_ids.get("季节")},
+            {"name": "夏季", "type": "season", "parent_id": dim_ids.get("季节")},
+            {"name": "秋季", "type": "season", "parent_id": dim_ids.get("季节")},
+            {"name": "冬季", "type": "season", "parent_id": dim_ids.get("季节")},
 
             {"name": "肉类", "type": "ingredient", "parent_id": None},
             {"name": "蔬菜", "type": "ingredient", "parent_id": None},
@@ -100,91 +122,164 @@ async def create_preset_categories():
             {"name": "蘑菇", "type": "ingredient", "parent_id": None},
         ]
 
-        for cat_data in preset_categories:
+        cuisine_names = ["川菜", "鲁菜", "粤菜", "苏菜", "浙菜", "闽菜", "湘菜", "徽菜"]
+        caixi_id = dim_ids.get("菜系")
+        for name in cuisine_names:
+            preset_tags.append({"name": name, "type": "cuisine", "parent_id": caixi_id})
+
+        created = 0
+        for cat_data in preset_tags:
+            if cat_data["parent_id"] is None and cat_data["type"] != "ingredient":
+                continue  # 维度节点缺失时跳过对应标签（守卫）
             session.add(Category(**cat_data))
-
-        await session.flush()
-
-        regions = {c.name: c.id for c in (await session.execute(select(Category).where(Category.type == "region"))).scalars().all()}
-
-        cuisine_data = []
-        zhongcan_id = regions.get("中餐")
-        xican_id = regions.get("西餐")
-        riliao_id = regions.get("日料")
-        yindu_id = regions.get("印度菜")
-        dongnanya_id = regions.get("东南亚菜")
-        heian_id = regions.get("黑暗料理界")
-        qita_id = regions.get("其他")
-
-        if zhongcan_id:
-            cuisine_data += [
-                {"name": "川菜", "type": "cuisine", "parent_id": zhongcan_id},
-                {"name": "鲁菜", "type": "cuisine", "parent_id": zhongcan_id},
-                {"name": "粤菜", "type": "cuisine", "parent_id": zhongcan_id},
-                {"name": "苏菜", "type": "cuisine", "parent_id": zhongcan_id},
-                {"name": "浙菜", "type": "cuisine", "parent_id": zhongcan_id},
-                {"name": "闽菜", "type": "cuisine", "parent_id": zhongcan_id},
-                {"name": "湘菜", "type": "cuisine", "parent_id": zhongcan_id},
-                {"name": "徽菜", "type": "cuisine", "parent_id": zhongcan_id},
-                {"name": "其他", "type": "cuisine", "parent_id": zhongcan_id},
-            ]
-        if xican_id:
-            cuisine_data += [
-                {"name": "法餐", "type": "cuisine", "parent_id": xican_id},
-                {"name": "意餐", "type": "cuisine", "parent_id": xican_id},
-                {"name": "美式", "type": "cuisine", "parent_id": xican_id},
-                {"name": "英式", "type": "cuisine", "parent_id": xican_id},
-                {"name": "德式", "type": "cuisine", "parent_id": xican_id},
-                {"name": "俄式", "type": "cuisine", "parent_id": xican_id},
-                {"name": "西班牙菜", "type": "cuisine", "parent_id": xican_id},
-                {"name": "其他", "type": "cuisine", "parent_id": xican_id},
-            ]
-        if riliao_id:
-            cuisine_data += [
-                {"name": "寿司", "type": "cuisine", "parent_id": riliao_id},
-                {"name": "拉面", "type": "cuisine", "parent_id": riliao_id},
-                {"name": "居酒屋", "type": "cuisine", "parent_id": riliao_id},
-                {"name": "其他", "type": "cuisine", "parent_id": riliao_id},
-            ]
-        if yindu_id:
-            cuisine_data += [
-                {"name": "咖喱", "type": "cuisine", "parent_id": yindu_id},
-                {"name": "唐杜里", "type": "cuisine", "parent_id": yindu_id},
-                {"name": "其他", "type": "cuisine", "parent_id": yindu_id},
-            ]
-        if dongnanya_id:
-            cuisine_data += [
-                {"name": "泰餐", "type": "cuisine", "parent_id": dongnanya_id},
-                {"name": "越南菜", "type": "cuisine", "parent_id": dongnanya_id},
-                {"name": "其他", "type": "cuisine", "parent_id": dongnanya_id},
-            ]
-        if heian_id:
-            cuisine_data += [
-                {"name": "其他", "type": "cuisine", "parent_id": heian_id},
-            ]
-        if qita_id:
-            cuisine_data += [
-                {"name": "其他", "type": "cuisine", "parent_id": qita_id},
-            ]
-
-        for cat_data in cuisine_data:
-            session.add(Category(**cat_data))
+            created += 1
 
         await session.commit()
-        print(f"✅ 预设分类数据创建成功 ({len(preset_categories) + len(cuisine_data)} 个分类)")
+        print(f"✅ 预设分类数据创建成功 ({created} 个 L3 标签，挂主食维度节点)")
+
+
+async def migrate_legacy_tags_to_tree():
+    """存量平铺标签自动复制迁移（幂等，存量库专用）。
+
+    识别存量行（is_active=True）：
+      - type in (region, taste, season) 且 parent_id IS NULL（旧全局标签）
+      - type='cuisine' 且其 parent 是存量 region（旧两段式层级）
+    迁移动作（D-01 自动复制）：
+      - region → 主食/零食/饮品的「种类」维度下各复制一份
+      - taste  → 各组「口味」维度下； season → 各组「季节」维度下
+      - cuisine → 仅主食「菜系」维度下
+      - 副本查重按 (type, name, parent_id)；菜品关联复制查重按 (dish_id, category_id)
+    清理：删除指向存量行的 DishCategory 关联（硬删），存量 Category 行置 is_active=False（软删可恢复）。
+    无存量行 → 直接跳过（幂等出口）。
+    """
+    from app.models.category import Category
+    from app.models.dish import DishCategory
+
+    LEGACY_TAG_TYPES = ("region", "taste", "season")
+
+    async with async_session_factory() as session:
+        result = await session.execute(select(Category).where(Category.is_active == True))  # noqa: E712
+        active_cats = result.scalars().all()
+
+        # 识别存量行：旧全局标签 + 挂存量 region 的 cuisine
+        legacy_tag_ids = set()
+        legacy_cuisine_ids = set()
+        region_name_by_id = {}
+        for c in active_cats:
+            if c.type in LEGACY_TAG_TYPES and c.parent_id is None:
+                legacy_tag_ids.add(c.id)
+                if c.type == "region":
+                    region_name_by_id[c.id] = c.name
+        for c in active_cats:
+            if c.type == "cuisine" and c.parent_id in region_name_by_id:
+                legacy_cuisine_ids.add(c.id)
+
+        legacy_ids = legacy_tag_ids | legacy_cuisine_ids
+        if not legacy_ids:
+            print("✅ 无存量平铺标签，迁移跳过")
+            return
+
+        # 取 L1 分组与其维度节点：group_name → dim_name → dimension_id
+        result = await session.execute(select(Category).where(Category.type == "group"))
+        group_ids = {c.name: c.id for c in result.scalars().all()}
+        result = await session.execute(select(Category).where(Category.type == "dimension"))
+        dims = result.scalars().all()
+        dim_map = {}  # (group_name, dim_name) → dimension_id
+        for d in dims:
+            gname = next((g for g, gid in group_ids.items() if gid == d.parent_id), None)
+            if gname:
+                dim_map[(gname, d.name)] = d.id
+
+        # 维度复制映射：存量 type → [(group_name, 维度名)...]
+        # cuisine 仅主食.菜系；region/taste/season → 各组对应维度
+        copy_targets = []
+        for c in active_cats:
+            if c.id in legacy_tag_ids:
+                dim_name = {"region": "种类", "taste": "口味", "season": "季节"}[c.type]
+                for group_name in ("主食", "零食", "饮品"):
+                    target_id = dim_map.get((group_name, dim_name))
+                    if target_id:
+                        copy_targets.append((c, target_id))
+            elif c.id in legacy_cuisine_ids:
+                target_id = dim_map.get(("主食", "菜系"))
+                if target_id:
+                    copy_targets.append((c, target_id))
+
+        # 已有 (type, name, parent_id) 副本查重集合（含此前迁移产生/管理端新建的节点）
+        result = await session.execute(select(Category))
+        existing_sig = {(c.type, c.name, c.parent_id) for c in result.scalars().all()}
+
+        # b. 按维度复制副本
+        legacy_id_to_copies = {}  # 存量行 id → [副本 id]
+        copied = 0
+        for src, target_id in copy_targets:
+            sig = (src.type, src.name, target_id)
+            if sig in existing_sig:
+                # 副本已存在（此前迁移/同名牌），复用其 id
+                res = await session.execute(
+                    select(Category).where(
+                        Category.type == src.type,
+                        Category.name == src.name,
+                        Category.parent_id == target_id,
+                    )
+                )
+                dup = res.scalars().first()
+                if dup:
+                    legacy_id_to_copies.setdefault(src.id, []).append(dup.id)
+                continue
+            dup = Category(name=src.name, type=src.type, parent_id=target_id,
+                           sort_order=src.sort_order)
+            session.add(dup)
+            await session.flush()  # 取 dup.id
+            existing_sig.add(sig)
+            legacy_id_to_copies.setdefault(src.id, []).append(dup.id)
+            copied += 1
+
+        # c. 菜品关联复制：指向存量行的 DishCategory → 为每个副本补一条同 dish_id 关联
+        result = await session.execute(
+            select(DishCategory).where(DishCategory.category_id.in_(legacy_ids))
+        )
+        legacy_links = result.scalars().all()
+        result = await session.execute(select(DishCategory))
+        existing_link_pairs = {(dc.dish_id, dc.category_id) for dc in result.scalars().all()}
+
+        copied_links = 0
+        for link in legacy_links:
+            for copy_id in legacy_id_to_copies.get(link.category_id, []):
+                if (link.dish_id, copy_id) not in existing_link_pairs:
+                    session.add(DishCategory(dish_id=link.dish_id, category_id=copy_id))
+                    existing_link_pairs.add((link.dish_id, copy_id))
+                    copied_links += 1
+
+        # d. 清理：删除指向存量行的关联（硬删）；存量行软删（is_active=False，可人工恢复）
+        for link in legacy_links:
+            await session.delete(link)
+        cleaned_categories = 0
+        for c in active_cats:
+            if c.id in legacy_ids:
+                c.is_active = False
+                cleaned_categories += 1
+
+        # e. 一次提交 + 迁移统计
+        await session.commit()
+        print(
+            f"✅ 存量标签迁移完成: 副本 {copied} 个, "
+            f"菜品关联复制 {copied_links} 条, 软删存量分类 {cleaned_categories} 个, "
+            f"清理关联 {len(legacy_links)} 条"
+        )
 
 
 async def create_group_categories():
-    """创建最高级分组分类（主食/零食/饮品），按 type+name 幂等。
+    """创建最高级分组分类（主食/零食/饮品/食材），按 type+name 幂等。
 
     与 create_preset_categories() 不同：preset 一旦发现任何分类就整体跳过，
     无法为已有数据库补种 group 分类；本函数逐项按 type=group 的已有名称集合
     判断，缺哪项补哪项（重复调用/重启服务不会重复插入）。
-    group 是最高级分类，无父（parent_id 均为 None）。
+    group 是三级树的 L1（系统预定，不可增改删），无父（parent_id 均为 None）。
     """
     from app.models.category import Category
 
-    preset_groups = ["主食", "零食", "饮品"]
+    preset_groups = ["主食", "零食", "饮品", "食材"]
 
     async with async_session_factory() as session:
         result = await session.execute(
@@ -200,9 +295,57 @@ async def create_group_categories():
 
         if added > 0:
             await session.commit()
-            print("✅ 分组分类创建成功 (主食/零食/饮品)")
+            print("✅ 分组分类创建成功 (主食/零食/饮品/食材)")
         else:
             print("✅ 分组分类已存在，跳过")
+
+
+# L2 维度节点预置表：L1 分组名 → 该分组下的维度名列表
+# （主食含菜系维度，零食/饮品无菜系；食材分组不参与维度体系）
+PRESET_DIMENSIONS = {
+    "主食": ["种类", "菜系", "季节", "口味"],
+    "零食": ["种类", "季节", "口味"],
+    "饮品": ["种类", "季节", "口味"],
+}
+
+
+async def create_dimension_nodes():
+    """创建 L2 维度节点（type='dimension'），挂在对应 L1 分组下，幂等按 (type, name, parent_id) 查重。
+
+    三级树结构：L1 分组（type=group）→ L2 维度（type=dimension）→ L3 标签（语义 type）。
+    同名维度（如「种类」）在每个分组下独立存在，标签集互不共享。
+    """
+    from app.models.category import Category
+
+    async with async_session_factory() as session:
+        # 取 L1 分组 id 映射
+        result = await session.execute(select(Category).where(Category.type == "group"))
+        group_ids = {c.name: c.id for c in result.scalars().all()}
+
+        # 查已有维度节点 (name, parent_id) 集合
+        result = await session.execute(
+            select(Category).where(Category.type == "dimension")
+        )
+        existing = {(c.name, c.parent_id) for c in result.scalars().all()}
+
+        added = 0
+        for group_name, dim_names in PRESET_DIMENSIONS.items():
+            parent_id = group_ids.get(group_name)
+            if not parent_id:
+                print(f"⚠️  L1 分组 {group_name} 不存在，跳过其维度节点")
+                continue
+            for dim_name in dim_names:
+                if (dim_name, parent_id) not in existing:
+                    session.add(Category(
+                        name=dim_name, type="dimension", parent_id=parent_id
+                    ))
+                    added += 1
+
+        if added > 0:
+            await session.commit()
+            print(f"✅ 维度节点创建成功 ({added} 个)")
+        else:
+            print("✅ 维度节点已存在，跳过")
 
 
 PRESET_INGREDIENTS = [
@@ -488,13 +631,37 @@ async def create_seed_test_dishes():
             print("⚠️  默认 admin 不存在，跳过 seed 测试菜品")
             return
 
-        # 找一个 region 分类作为默认分类 (D-DATA01-04)
-        region_res = await session.execute(
-            select(Category).where(Category.type == "region")
+        # 找一个 region 分类作为默认分类 (D-DATA01-04)：三级树版 — 查「主食.种类」维度下的 L3 region 标签
+        from sqlalchemy import and_ as _and
+        result = await session.execute(
+            select(Category).where(Category.type == "group", Category.name == "主食")
         )
-        regions = region_res.scalars().all()
-        if not regions:
-            print("⚠️  region 分类不存在，跳过 seed 测试菜品")
+        zhushi = result.scalar_one_or_none()
+        region_res = await session.execute(
+            select(Category).where(
+                Category.type == "dimension",
+                Category.name == "种类",
+                Category.parent_id == (zhushi.id if zhushi else None),
+            )
+        )
+        zhushi_kind = region_res.scalar_one_or_none()
+        regions = []
+        if zhushi_kind:
+            result = await session.execute(
+                select(Category).where(
+                    _and(Category.type == "region", Category.parent_id == zhushi_kind.id)
+                )
+            )
+            regions = result.scalars().all()
+        # 随机关联的 L1 分组（主食/零食/饮品），保证测试菜品出现在分组菜单
+        group_res = await session.execute(
+            select(Category).where(
+                Category.type == "group", Category.name.in_(["主食", "零食", "饮品"])
+            )
+        )
+        l1_groups = group_res.scalars().all()
+        if not regions or not l1_groups:
+            print("⚠️  主食.种类 标签或分组分类不存在，跳过 seed 测试菜品")
             return
 
         # D-DATA01-02: 8 个组合定义（recipe × description × image 的 2³ 矩阵）
@@ -540,9 +707,11 @@ async def create_seed_test_dishes():
             session.add(dish)
             await session.flush()  # flush to get dish.id
 
-            # 关联随机一个 region 分类
+            # 关联一个「主食.种类」下的 L3 region 标签 + 随机一个 L1 分组（三级树）
             cat = rng.choice(regions)
             session.add(DishCategory(dish_id=dish.id, category_id=cat.id))
+            group = rng.choice(l1_groups)
+            session.add(DishCategory(dish_id=dish.id, category_id=group.id))
 
         await session.commit()
         print(f"✅ Seed 测试菜品注入完成（{len(combinations)} 道）")

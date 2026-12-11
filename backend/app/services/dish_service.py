@@ -36,7 +36,7 @@ class DishService:
             select(Dish)
             .options(
                 selectinload(Dish.ingredients).selectinload(DishIngredient.ingredient),
-                selectinload(Dish.categories).selectinload(DishCategory.category),
+                selectinload(Dish.categories).selectinload(DishCategory.category).selectinload(Category.parent),
                 selectinload(Dish.semifinished_ingredients).selectinload(DishSemifinishedIngredient.semifinished_dish),
                 selectinload(Dish.dish_chefs).selectinload(DishChef.chef),
             )
@@ -50,10 +50,7 @@ class DishService:
         db: AsyncSession,
         params: PaginationParams,
         search: Optional[str] = None,
-        regions: Optional[List[int]] = None,
-        cuisines: Optional[List[int]] = None,
-        tastes: Optional[List[int]] = None,
-        seasons: Optional[List[int]] = None,
+        category_ids: Optional[List[int]] = None,
         groups: Optional[List[int]] = None,
         favorites_only: bool = False,
         sort: str = "name",
@@ -67,7 +64,7 @@ class DishService:
         # 基础查询
         query = select(Dish).options(
             selectinload(Dish.ingredients).selectinload(DishIngredient.ingredient),
-            selectinload(Dish.categories).selectinload(DishCategory.category),
+            selectinload(Dish.categories).selectinload(DishCategory.category).selectinload(Category.parent),
             selectinload(Dish.dish_chefs).selectinload(DishChef.chef),
         )
         if status_filter and status_filter != "all":
@@ -138,75 +135,21 @@ class DishService:
                 )
             )
 
-        # 按地区筛选
-        if regions:
+        # 按标签分类 ID 筛选（三级树 L3 标签，不限 type，任一命中即保留）
+        if category_ids:
             dc = aliased(DishCategory)
-            ct = aliased(Category)
             query = query.where(
                 exists(
                     select(dc.id).where(
                         and_(
                             dc.dish_id == Dish.id,
-                            dc.category_id.in_(regions),
-                            dc.category_id == ct.id,
-                            ct.type == "region",
+                            dc.category_id.in_(category_ids),
                         )
                     )
                 )
             )
 
-        # 按菜系筛选
-        if cuisines:
-            dc = aliased(DishCategory)
-            ct = aliased(Category)
-            query = query.where(
-                exists(
-                    select(dc.id).where(
-                        and_(
-                            dc.dish_id == Dish.id,
-                            dc.category_id.in_(cuisines),
-                            dc.category_id == ct.id,
-                            ct.type == "cuisine",
-                        )
-                    )
-                )
-            )
-
-        # 按口味筛选
-        if tastes:
-            dc = aliased(DishCategory)
-            ct = aliased(Category)
-            query = query.where(
-                exists(
-                    select(dc.id).where(
-                        and_(
-                            dc.dish_id == Dish.id,
-                            dc.category_id.in_(tastes),
-                            dc.category_id == ct.id,
-                            ct.type == "taste",
-                        )
-                    )
-                )
-            )
-
-        # 按季节筛选
-        if seasons:
-            dc = aliased(DishCategory)
-            ct = aliased(Category)
-            query = query.where(
-                exists(
-                    select(dc.id).where(
-                        and_(
-                            dc.dish_id == Dish.id,
-                            dc.category_id.in_(seasons),
-                            dc.category_id == ct.id,
-                            ct.type == "season",
-                        )
-                    )
-                )
-            )
-
-        # 按最高级分组筛选（主食/零食/饮品）
+        # 按最高级分组筛选（主食/零食/饮品/食材）
         if groups:
             dc = aliased(DishCategory)
             ct = aliased(Category)
@@ -267,67 +210,20 @@ class DishService:
                     Dish.id.in_(ingredient_subq),
                 )
             )
-        if regions:
+        # 按标签分类 ID 筛选 — 与主查询同款镜像，保证 total 统计一致（无 type 检查）
+        if category_ids:
             dc = aliased(DishCategory)
-            ct = aliased(Category)
             count_query = count_query.where(
                 exists(
                     select(dc.id).where(
                         and_(
                             dc.dish_id == Dish.id,
-                            dc.category_id.in_(regions),
-                            dc.category_id == ct.id,
-                            ct.type == "region",
+                            dc.category_id.in_(category_ids),
                         )
                     )
                 )
             )
-        if cuisines:
-            dc = aliased(DishCategory)
-            ct = aliased(Category)
-            count_query = count_query.where(
-                exists(
-                    select(dc.id).where(
-                        and_(
-                            dc.dish_id == Dish.id,
-                            dc.category_id.in_(cuisines),
-                            dc.category_id == ct.id,
-                            ct.type == "cuisine",
-                        )
-                    )
-                )
-            )
-        if tastes:
-            dc = aliased(DishCategory)
-            ct = aliased(Category)
-            count_query = count_query.where(
-                exists(
-                    select(dc.id).where(
-                        and_(
-                            dc.dish_id == Dish.id,
-                            dc.category_id.in_(tastes),
-                            dc.category_id == ct.id,
-                            ct.type == "taste",
-                        )
-                    )
-                )
-            )
-        if seasons:
-            dc = aliased(DishCategory)
-            ct = aliased(Category)
-            count_query = count_query.where(
-                exists(
-                    select(dc.id).where(
-                        and_(
-                            dc.dish_id == Dish.id,
-                            dc.category_id.in_(seasons),
-                            dc.category_id == ct.id,
-                            ct.type == "season",
-                        )
-                    )
-                )
-            )
-        # 按最高级分组筛选（主食/零食/饮品）— 与 seasons 同款镜像，保证 total 统计一致
+        # 按最高级分组筛选（主食/零食/饮品/食材）— 与 seasons 同款镜像，保证 total 统计一致
         if groups:
             dc = aliased(DishCategory)
             ct = aliased(Category)

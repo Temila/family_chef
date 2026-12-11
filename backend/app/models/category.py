@@ -15,4 +15,7 @@ class Category(Base):
     is_active = Column(Boolean, nullable=False, default=True)
     created_at = Column(DateTime, nullable=False, server_default=func.now())
     
-    children = relationship("Category", backref="parent", remote_side=[id])
+    # 修正说明：旧写法 `children = relationship("Category", backref="parent", remote_side=[id])`
+    # 方向颠倒（remote_side=[id] 使 .children 实际返回父对象）。三级树（L1 分组→L2 维度→L3 标签）
+    # 依赖正确的 parent/children 方向；服务端无旧属性引用（category_service 手工按 parent_id 建树）。
+    parent = relationship("Category", remote_side=[id], backref="children")

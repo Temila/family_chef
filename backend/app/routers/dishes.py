@@ -20,6 +20,7 @@ from app.schemas.dish import (
 from app.schemas.common import PageResponse
 from app.services.dish_service import dish_service
 from app.models.dish import Dish, DishIngredient, DishCategory, DishSemifinishedIngredient, DishChef
+from app.models.category import Category
 from app.models.user import User
 
 router = APIRouter()
@@ -30,10 +31,7 @@ async def list_dishes(
     page: int = Query(1, ge=1),
     page_size: int = Query(20, ge=1, le=100),
     search: Optional[str] = Query(None),
-    regions: Optional[str] = Query(None, description="地区分类 ID 列表，逗号分隔"),
-    cuisines: Optional[str] = Query(None, description="菜系分类 ID 列表，逗号分隔"),
-    tastes: Optional[str] = Query(None, description="口味分类 ID 列表，逗号分隔"),
-    seasons: Optional[str] = Query(None, description="季节分类 ID 列表，逗号分隔"),
+    category_ids: Optional[str] = Query(None, description="标签分类 ID 列表，逗号分隔"),
     groups: Optional[str] = Query(None, description="分组分类 ID 列表，逗号分隔"),
     favorites_only: bool = Query(False),
     sort: str = Query("name", description="排序方式：name, created, popular"),
@@ -48,21 +46,15 @@ async def list_dishes(
 
     params = PaginationParams(page=page, page_size=page_size)
 
-    # 解析分类 ID 列表
-    region_ids = [int(x) for x in regions.split(",") if x] if regions else None
-    cuisine_ids = [int(x) for x in cuisines.split(",") if x] if cuisines else None
-    taste_ids = [int(x) for x in tastes.split(",") if x] if tastes else None
-    season_ids = [int(x) for x in seasons.split(",") if x] if seasons else None
+    # 解析分类 ID 列表（强 int 化，延续 T-EE9-01 缓解）
+    category_id_list = [int(x) for x in category_ids.split(",") if x] if category_ids else None
     group_ids = [int(x) for x in groups.split(",") if x] if groups else None
 
     dishes, total = await dish_service.list_dishes(
         db,
         params,
         search=search,
-        regions=region_ids,
-        cuisines=cuisine_ids,
-        tastes=taste_ids,
-        seasons=season_ids,
+        category_ids=category_id_list,
         groups=group_ids,
         favorites_only=favorites_only,
         sort=sort,
@@ -154,7 +146,7 @@ async def create_dish(
         select(Dish)
         .options(
             selectinload(Dish.ingredients).selectinload(DishIngredient.ingredient),
-            selectinload(Dish.categories).selectinload(DishCategory.category),
+            selectinload(Dish.categories).selectinload(DishCategory.category).selectinload(Category.parent),
             selectinload(Dish.semifinished_ingredients).selectinload(DishSemifinishedIngredient.semifinished_dish),
             selectinload(Dish.dish_chefs).selectinload(DishChef.chef),
         )
@@ -178,6 +170,8 @@ async def create_dish(
                 'id': dish_cat.category.id,
                 'name': dish_cat.category.name,
                 'type': dish_cat.category.type,
+                'parent_id': dish_cat.category.parent_id,
+                'parent_name': dish_cat.category.parent.name if dish_cat.category.parent else None,
             })
     
     semifinished_ingredients = []
@@ -236,7 +230,7 @@ async def update_dish(
         select(Dish)
         .options(
             selectinload(Dish.ingredients).selectinload(DishIngredient.ingredient),
-            selectinload(Dish.categories).selectinload(DishCategory.category),
+            selectinload(Dish.categories).selectinload(DishCategory.category).selectinload(Category.parent),
             selectinload(Dish.semifinished_ingredients).selectinload(DishSemifinishedIngredient.semifinished_dish),
             selectinload(Dish.dish_chefs).selectinload(DishChef.chef),
         )
@@ -260,6 +254,8 @@ async def update_dish(
                 'id': dish_cat.category.id,
                 'name': dish_cat.category.name,
                 'type': dish_cat.category.type,
+                'parent_id': dish_cat.category.parent_id,
+                'parent_name': dish_cat.category.parent.name if dish_cat.category.parent else None,
             })
     
     semifinished_ingredients = []
