@@ -74,6 +74,10 @@ class CategoryService:
         sort_order: int = 0,
     ) -> Category:
         """创建分类"""
+        # 守卫：分组分类（主食/零食/饮品）由系统 seed 管理，不允许手动创建
+        if category_type == "group":
+            raise ValueError("分组分类由系统管理，不允许手动创建")
+
         # 检查父分类是否存在
         if parent_id:
             parent = await CategoryService.get_category_by_id(db, parent_id)
@@ -105,7 +109,14 @@ class CategoryService:
         category = await CategoryService.get_category_by_id(db, category_id)
         if not category:
             return None
-        
+
+        # 守卫：分组分类由系统 seed 管理，不允许手动修改
+        if category.type == "group":
+            raise ValueError("分组分类由系统管理，不允许修改")
+        # 守卫：不允许把其他分类改为 group 类型（分组只能由 seed 产生）
+        if category_type == "group":
+            raise ValueError("不允许将分类改为分组类型")
+
         if name is not None:
             category.name = name
         if category_type is not None:
@@ -131,7 +142,11 @@ class CategoryService:
         category = await CategoryService.get_category_by_id(db, category_id)
         if not category:
             return False
-        
+
+        # 守卫：分组分类由系统 seed 管理，不允许删除
+        if category.type == "group":
+            raise ValueError("分组分类由系统管理，不允许删除")
+
         # 检查是否有子分类
         result = await db.execute(
             select(Category).where(Category.parent_id == category_id)
