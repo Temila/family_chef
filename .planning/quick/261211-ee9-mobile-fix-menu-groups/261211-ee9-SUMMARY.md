@@ -246,3 +246,21 @@ metrics:
 - ✅ 前端零改动确认：AdminCategoriesPage 食材 tab 渲染 `parent_id === activeGroupId`，数据修复后自动显示
 
 **Self-Check: PASSED**（提交 8e5fe0f 存在于 dev；全量 pytest 391 passed；dev 库迁移落地验证达标；.planning/ 未提交）
+
+## 增量 6：分类页展开交互与按钮布局
+
+**验收反馈：** /admin/categories 维度卡片三级标签全部平铺太长；「+ 新增标签」位置孤立；「改名」用词不当。
+
+**改动（commit `0f10742`，仅 AdminCategoriesPage.jsx，+51/-24）：**
+
+1. **食材 tab 核查结论（零改动）**：curl 抽查 `/api/categories` 确认 8 个 ingredient 行（id 16-23）全部返回且 parent_id=56（食材分组）、is_active=1；页面 `ingredientChildren = allCategories.filter(c => c.parent_id === activeGroupId)` 过滤逻辑与数据一致（路由不过滤 is_active，前端全量拉取）——接口/代码均无问题，无需修复。
+2. **三级标签展开/收起**：`expandedDims` useState(Set\<dimensionId\>) 纯前端 UI 状态；维度卡片标签区默认**收起**，显示「展开(N) ▼」控件（Button tonal，N=该维度下标签数），点击切换为「收起 ▲」并逐行渲染标签（行内「编辑」「删除」按钮布局不变）；维度下无标签时保持「暂无标签」文案且不渲染控件；切换分组 tab 时重置为全收起；`openCreateTag` 自动展开目标维度（保存后立即可见）。
+3. **按钮布局**：维度卡片头部行调整为 `[维度名 + 维度 badge] … [+ 新增标签(tonal)] [编辑] [删除]`——「+ 新增标签」从卡片底部独立按钮移入头部行首位，删除底部按钮。
+4. **「改名」→「编辑」**：维度头部按钮文案更新（openEdit 复用同一 Modal，标题与表单逻辑不变）。
+
+**验证结果：**
+- ✅ `cd frontend && npm run build` 通过
+- ✅ grep 无「改名」残留；头部行按钮顺序正确（新增标签 → 编辑 → 删除）
+- ✅ 原子提交仅含 AdminCategoriesPage.jsx 一个文件；.planning/ 未提交
+
+**Self-Check: PASSED**（提交 0f10742 存在于 dev；build 通过；单文件改动）
