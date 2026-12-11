@@ -664,7 +664,7 @@ export default function OrderPage() {
           {/* SC-10: select 保留 .form-input */}
           <div style={{ marginBottom: 'var(--md-spacing-4)'}}>
             <label style={{ display: 'block', fontSize: '0.85rem', fontWeight: 500, color: 'var(--md-color-on-surface-variant)', marginBottom: 'var(--md-spacing-1)'}}>用餐时间</label>
-            <div style={{ display: 'flex', gap: 'var(--md-spacing-1)', marginBottom: 'var(--md-spacing-2)'}}>
+            <div style={{ display: 'flex', flexWrap: 'wrap', gap: 'var(--md-spacing-1)', marginBottom: 'var(--md-spacing-2)'}}>
               {(() => {
                 const today = new Date();
                 const fmt = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
