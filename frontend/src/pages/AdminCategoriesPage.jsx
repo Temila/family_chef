@@ -33,6 +33,8 @@ export default function AdminCategoriesPage() {
   const [editingItem, setEditingItem] = useState(null);
   // 新建模式二选一：'dimension'（分组下新增维度）| 'tag'（维度下新增标签）
   const [modalMode, setModalMode] = useState('tag');
+  // 维度卡片三级标签展开/收起状态（Set<dimensionId>，默认收起；切换分组 tab 时重置）
+  const [expandedDims, setExpandedDims] = useState(() => new Set());
   // 新建目标的父节点 id（维度模式下为 L1 分组 id；标签模式下为 L2 维度 id）
   const [modalParentId, setModalParentId] = useState(null);
   const [form, setForm] = useState({ name: '', sort_order: 0 });
@@ -89,7 +91,22 @@ export default function AdminCategoriesPage() {
     setModalMode('tag');
     setModalParentId(dim.id);
     setForm({ name: '', sort_order: 0 });
+    // 新增标签时自动展开该维度，保存后立即可见
+    setExpandedDims(prev => new Set(prev).add(dim.id));
     setShowModal(true);
+  };
+
+  // 维度三级标签展开/收起切换
+  const toggleDimExpand = (dimId) => {
+    setExpandedDims(prev => {
+      const next = new Set(prev);
+      if (next.has(dimId)) {
+        next.delete(dimId);
+      } else {
+        next.add(dimId);
+      }
+      return next;
+    });
   };
 
   const openEdit = (item) => {
@@ -184,7 +201,7 @@ export default function AdminCategoriesPage() {
           <Chip variant="filter" selected={activeGroupId === g.id}
             key={g.id}
 
-            onClick={() => setActiveGroupId(g.id)}
+            onClick={() => { setActiveGroupId(g.id); setExpandedDims(new Set()); }}
           >
             {g.name}
           </Chip>
@@ -236,14 +253,19 @@ export default function AdminCategoriesPage() {
         <section className="section pt-0 pc-content-area">
           {dimensions.length === 0 ? (
             <EmptyState icon="folder" text="该分组暂无维度，点击右上角新增" />
-          ) : dimensions.map(dim => (
+          ) : dimensions.map(dim => {
+            const children = allCategories.filter(c => c.parent_id === dim.id);
+            const isExpanded = expandedDims.has(dim.id);
+            return (
             <Card key={dim.id} variant="elevated" style={{ marginBottom: 'var(--md-spacing-3)'}}>
+              {/* 头部行：[维度名] … [+ 新增标签] [编辑] [删除] */}
               <div className="flex items-center gap-3 mb-4">
                 <div style={{ flex: 1, display: 'flex', alignItems: 'center', gap: 'var(--md-spacing-2)' }}>
                   <span style={{ fontSize: '0.95rem', fontWeight: 600 }}>{dim.name}</span>
                   <span style={{ fontSize: '0.75rem', color: 'var(--md-color-on-surface-variant)' }}>维度</span>
                 </div>
-                <Button variant="outlined" size="sm" onClick={() => openEdit(dim)}>改名</Button>
+                <Button variant="tonal" size="sm" onClick={() => openCreateTag(dim)}>+ 新增标签</Button>
+                <Button variant="outlined" size="sm" onClick={() => openEdit(dim)}>编辑</Button>
                 <Button
                   variant="outlined"
                   size="sm"
@@ -262,34 +284,39 @@ export default function AdminCategoriesPage() {
                 </Button>
               </div>
 
-              {allCategories.filter(c => c.parent_id === dim.id).length === 0 ? (
+              {children.length === 0 ? (
                 <div style={{ fontSize: '0.8rem', color: 'var(--md-color-on-surface-variant)', marginBottom: 'var(--md-spacing-2)' }}>
                   暂无标签
                 </div>
               ) : (
-                <div className="mobile-card-list">
-                  {allCategories.filter(c => c.parent_id === dim.id).map(item => (
-                    <div key={item.id} className="flex items-center gap-3" style={{ padding: 'var(--md-spacing-2) 0', borderTop: '1px solid var(--md-color-outline-variant)' }}>
-                      <div style={{ flex: 1, fontSize: '0.9rem' }}>{item.name}</div>
-                      <Button variant="outlined" size="sm" onClick={() => openEdit(item)}>编辑</Button>
-                      <Button
-                        variant="outlined"
-                        size="sm"
-                        onClick={() => handleDelete(item.id)}
-                        style={{ borderColor: 'var(--md-color-error)', color: 'var(--md-color-error)' }}
-                      >
-                        删除
-                      </Button>
+                <>
+                  {/* 展开/收起控件：默认收起，N=该维度下标签数 */}
+                  <Button variant="tonal" size="sm" onClick={() => toggleDimExpand(dim.id)}>
+                    {isExpanded ? '收起 ▲' : `展开(${children.length}) ▼`}
+                  </Button>
+                  {isExpanded && (
+                    <div className="mobile-card-list" style={{ marginTop: 'var(--md-spacing-2)' }}>
+                      {children.map(item => (
+                        <div key={item.id} className="flex items-center gap-3" style={{ padding: 'var(--md-spacing-2) 0', borderTop: '1px solid var(--md-color-outline-variant)' }}>
+                          <div style={{ flex: 1, fontSize: '0.9rem' }}>{item.name}</div>
+                          <Button variant="outlined" size="sm" onClick={() => openEdit(item)}>编辑</Button>
+                          <Button
+                            variant="outlined"
+                            size="sm"
+                            onClick={() => handleDelete(item.id)}
+                            style={{ borderColor: 'var(--md-color-error)', color: 'var(--md-color-error)' }}
+                          >
+                            删除
+                          </Button>
+                        </div>
+                      ))}
                     </div>
-                  ))}
-                </div>
+                  )}
+                </>
               )}
-
-              <div style={{ marginTop: 'var(--md-spacing-2)' }}>
-                <Button variant="tonal" size="sm" onClick={() => openCreateTag(dim)}>+ 新增标签</Button>
-              </div>
             </Card>
-          ))}
+            );
+          })}
         </section>
       )}
 
