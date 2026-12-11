@@ -92,7 +92,14 @@ async def create_preset_categories():
             print("⚠️  主食分组或其维度节点不存在，跳过预置分类")
             return
 
-        # 预置 L3 标签：region/taste/season → 主食对应维度； cuisine → 主食.菜系
+        # 预置 L3 标签：region/taste/season → 主食对应维度； cuisine → 主食.菜系；
+        # ingredient 直挂「食材」L1 分组（增量 5 语义，一次到位；食材分组缺失时 parent 为 None 由迁移修正兜底）
+        result = await session.execute(
+            select(Category).where(Category.type == "group", Category.name == "食材")
+        )
+        shicai_group = result.scalar_one_or_none()
+        shicai_id = shicai_group.id if shicai_group else None
+
         preset_tags = [
             {"name": "中餐", "type": "region", "parent_id": dim_ids.get("种类")},
             {"name": "西餐", "type": "region", "parent_id": dim_ids.get("种类")},
@@ -112,14 +119,14 @@ async def create_preset_categories():
             {"name": "秋季", "type": "season", "parent_id": dim_ids.get("季节")},
             {"name": "冬季", "type": "season", "parent_id": dim_ids.get("季节")},
 
-            {"name": "肉类", "type": "ingredient", "parent_id": None},
-            {"name": "蔬菜", "type": "ingredient", "parent_id": None},
-            {"name": "海鲜", "type": "ingredient", "parent_id": None},
-            {"name": "水果", "type": "ingredient", "parent_id": None},
-            {"name": "调味品", "type": "ingredient", "parent_id": None},
-            {"name": "其他", "type": "ingredient", "parent_id": None},
-            {"name": "辅料", "type": "ingredient", "parent_id": None},
-            {"name": "蘑菇", "type": "ingredient", "parent_id": None},
+            {"name": "肉类", "type": "ingredient", "parent_id": shicai_id},
+            {"name": "蔬菜", "type": "ingredient", "parent_id": shicai_id},
+            {"name": "海鲜", "type": "ingredient", "parent_id": shicai_id},
+            {"name": "水果", "type": "ingredient", "parent_id": shicai_id},
+            {"name": "调味品", "type": "ingredient", "parent_id": shicai_id},
+            {"name": "其他", "type": "ingredient", "parent_id": shicai_id},
+            {"name": "辅料", "type": "ingredient", "parent_id": shicai_id},
+            {"name": "蘑菇", "type": "ingredient", "parent_id": shicai_id},
         ]
 
         cuisine_names = ["川菜", "鲁菜", "粤菜", "苏菜", "浙菜", "闽菜", "湘菜", "徽菜"]
@@ -139,18 +146,15 @@ async def create_preset_categories():
 
 
 async def migrate_legacy_tags_to_tree():
-    """存量平铺标签自动复制迁移（幂等，存量库专用）。
+    """三级树迁移 + 增量 5 语义修正（幂等，可安全重复执行）。
 
-    识别存量行（is_active=True）：
-      - type in (region, taste, season) 且 parent_id IS NULL（旧全局标签）
-      - type='cuisine' 且其 parent 是存量 region（旧两段式层级）
-    迁移动作（D-01 自动复制）：
-      - region → 主食/零食/饮品的「种类」维度下各复制一份
-      - taste  → 各组「口味」维度下； season → 各组「季节」维度下
-      - cuisine → 仅主食「菜系」维度下
-      - 副本查重按 (type, name, parent_id)；菜品关联复制查重按 (dish_id, category_id)
-    清理：删除指向存量行的 DishCategory 关联（硬删），存量 Category 行置 is_active=False（软删可恢复）。
-    无存量行 → 直接跳过（幂等出口）。
+    修正阶段（对全新库/已迁移库均生效，先于存量识别执行）：
+      a) parent_id IS NULL 的活跃 ingredient 分类挂到「食材」L1 分组
+         （存量库/旧 preset 产生的行 parent_id 为 NULL，导致管理端食材 tab 为空——根因修复）
+      b) 零食/饮品维度节点下的活跃 L3 副本连同其 dish_categories 硬删
+         （错误副本不能软删：前端列表按 parent 链过滤但不查 is_active，软删行仍会出现在筛选与树中）
+    复制阶段（增量 5 语义）：存量全局标签副本**仅建在主食**对应维度下（零食/饮品由用户自行配置）。
+    无存量行且无修正动作 → 打印跳过（幂等出口）。
     """
     from app.models.category import Category
     from app.models.dish import DishCategory
@@ -158,6 +162,60 @@ async def migrate_legacy_tags_to_tree():
     LEGACY_TAG_TYPES = ("region", "taste", "season")
 
     async with async_session_factory() as session:
+        fixed_ingredients = 0
+        removed_copies = 0
+        removed_links = 0
+
+        # ===== 修正阶段 a)：无父的活跃 ingredient 挂「食材」分组 =====
+        result = await session.execute(
+            select(Category).where(Category.type == "group", Category.name == "食材")
+        )
+        shicai_group = result.scalar_one_or_none()
+        if shicai_group:
+            result = await session.execute(
+                select(Category).where(
+                    Category.type == "ingredient",
+                    Category.parent_id == None,  # noqa: E711
+                    Category.is_active == True,  # noqa: E712
+                )
+            )
+            for c in result.scalars().all():
+                c.parent_id = shicai_group.id
+                fixed_ingredients += 1
+
+        # ===== 修正阶段 b)：零食/饮品维度下的活跃 L3 副本硬删（先删其 dish_categories 关联） =====
+        result = await session.execute(
+            select(Category.id).where(Category.type == "group", Category.name.in_(["零食", "饮品"]))
+        )
+        side_group_ids = [row[0] for row in result.all()]
+        if side_group_ids:
+            result = await session.execute(
+                select(Category.id).where(
+                    Category.type == "dimension", Category.parent_id.in_(side_group_ids)
+                )
+            )
+            side_dim_ids = [row[0] for row in result.all()]
+            if side_dim_ids:
+                result = await session.execute(
+                    select(Category).where(
+                        Category.parent_id.in_(side_dim_ids),
+                        Category.is_active == True,  # noqa: E712
+                        Category.type.in_(("region", "cuisine", "taste", "season")),
+                    )
+                )
+                bad_copies = result.scalars().all()
+                if bad_copies:
+                    bad_ids = [c.id for c in bad_copies]
+                    result = await session.execute(
+                        select(DishCategory).where(DishCategory.category_id.in_(bad_ids))
+                    )
+                    for link in result.scalars().all():
+                        await session.delete(link)
+                        removed_links += 1
+                    for c in bad_copies:
+                        await session.delete(c)
+                        removed_copies += 1
+
         result = await session.execute(select(Category).where(Category.is_active == True))  # noqa: E712
         active_cats = result.scalars().all()
 
@@ -176,32 +234,42 @@ async def migrate_legacy_tags_to_tree():
 
         legacy_ids = legacy_tag_ids | legacy_cuisine_ids
         if not legacy_ids:
-            print("✅ 无存量平铺标签，迁移跳过")
+            # 无存量行：提交修正阶段的变更（如有）后返回（幂等出口）
+            if fixed_ingredients or removed_copies:
+                await session.commit()
+                print(
+                    f"✅ 迁移修正完成: ingredient 挂食材 {fixed_ingredients} 个, "
+                    f"清零食/饮品错误副本 {removed_copies} 个 (关联 {removed_links} 条)"
+                )
+            else:
+                print("✅ 无存量平铺标签，迁移跳过")
             return
 
-        # 取 L1 分组与其维度节点：group_name → dim_name → dimension_id
-        result = await session.execute(select(Category).where(Category.type == "group"))
-        group_ids = {c.name: c.id for c in result.scalars().all()}
-        result = await session.execute(select(Category).where(Category.type == "dimension"))
-        dims = result.scalars().all()
-        dim_map = {}  # (group_name, dim_name) → dimension_id
-        for d in dims:
-            gname = next((g for g, gid in group_ids.items() if gid == d.parent_id), None)
-            if gname:
-                dim_map[(gname, d.name)] = d.id
+        # 仅主食的维度映射（增量 5：零食/饮品不再接收副本，由用户自行配置二三级分类）
+        result = await session.execute(
+            select(Category).where(Category.type == "group", Category.name == "主食")
+        )
+        zhushi_group = result.scalar_one_or_none()
+        dim_map = {}  # 维度名 → dimension_id（仅主食）
+        if zhushi_group:
+            result = await session.execute(
+                select(Category).where(
+                    Category.type == "dimension", Category.parent_id == zhushi_group.id
+                )
+            )
+            for d in result.scalars().all():
+                dim_map[d.name] = d.id
 
-        # 维度复制映射：存量 type → [(group_name, 维度名)...]
-        # cuisine 仅主食.菜系；region/taste/season → 各组对应维度
+        # 复制目标：region/taste/season → 主食对应维度；cuisine → 主食.菜系
         copy_targets = []
         for c in active_cats:
             if c.id in legacy_tag_ids:
                 dim_name = {"region": "种类", "taste": "口味", "season": "季节"}[c.type]
-                for group_name in ("主食", "零食", "饮品"):
-                    target_id = dim_map.get((group_name, dim_name))
-                    if target_id:
-                        copy_targets.append((c, target_id))
+                target_id = dim_map.get(dim_name)
+                if target_id:
+                    copy_targets.append((c, target_id))
             elif c.id in legacy_cuisine_ids:
-                target_id = dim_map.get(("主食", "菜系"))
+                target_id = dim_map.get("菜系")
                 if target_id:
                     copy_targets.append((c, target_id))
 
@@ -260,12 +328,18 @@ async def migrate_legacy_tags_to_tree():
                 c.is_active = False
                 cleaned_categories += 1
 
-        # e. 一次提交 + 迁移统计
+        # e. 一次提交（含修正阶段变更）+ 迁移统计
         await session.commit()
         print(
-            f"✅ 存量标签迁移完成: 副本 {copied} 个, "
+            f"✅ 存量标签迁移完成: 副本 {copied} 个(仅主食), "
             f"菜品关联复制 {copied_links} 条, 软删存量分类 {cleaned_categories} 个, "
             f"清理关联 {len(legacy_links)} 条"
+            + (
+                f"; 修正: ingredient 挂食材 {fixed_ingredients} 个, "
+                f"清零食/饮品错误副本 {removed_copies} 个 (关联 {removed_links} 条)"
+                if fixed_ingredients or removed_copies
+                else ""
+            )
         )
 
 

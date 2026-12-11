@@ -117,26 +117,36 @@ async def _dim_id(session, group_name, dim_name):
     return res.scalar_one()
 
 
-# ========== 迁移：副本/关联/清理/软删 ==========
+# ========== 迁移：副本/关联/清理/软删（增量 5 语义：副本仅主食） ==========
 
 @pytest.mark.asyncio
-async def test_migration_copies_and_cleans(db):
-    """迁移后：副本在对应维度下、菜品关联复制、存量行软删、旧关联清理。"""
+async def test_migration_copies_to_zhushi_only(db):
+    """迁移后：副本仅在主食对应维度下（零食/饮品不接收），菜品关联复制到主食副本，存量行软删、旧关联清理。"""
     await _seed_legacy_tree()
     made = await _make_legacy_data()
 
     await migrate_legacy_tags_to_tree()
 
-    # 副本存在性：中餐 在 主食.种类 与 饮品.种类 下各一份（仅统计活跃行，存量软删行不计）
+    # 副本仅主食.种类（仅统计活跃行，软删存量行不计）
     zhushi_kind = await _dim_id(db, "主食", "种类")
-    yinpin_kind = await _dim_id(db, "饮品", "种类")
     res = await db.execute(
         select(Category).where(
             Category.type == "region", Category.name == "中餐", Category.is_active == True  # noqa: E712
         )
     )
-    copies = {c.parent_id for c in res.scalars().all()}
-    assert zhushi_kind in copies and yinpin_kind in copies
+    zhushi_copies = res.scalars().all()
+    assert len(zhushi_copies) == 1
+    assert zhushi_copies[0].parent_id == zhushi_kind
+
+    # 增量 5 语义：零食/饮品的种类维度下不再有中餐副本
+    for side in ("零食", "饮品"):
+        side_kind = await _dim_id(db, side, "种类")
+        res = await db.execute(
+            select(Category).where(
+                Category.type == "region", Category.name == "中餐", Category.parent_id == side_kind
+            )
+        )
+        assert res.scalars().all() == [], f"{side}.种类 下不应有中餐副本"
 
     # cuisine 仅主食.菜系（软删存量行不计）
     zhushi_caixi = await _dim_id(db, "主食", "菜系")
@@ -179,6 +189,97 @@ async def test_migration_copies_and_cleans(db):
         if name in linked_legacy:
             assert set(copy_ids) & dish_cat_ids, f"{name} 的副本应被复制关联到菜品 A"
         assert legacy_id not in dish_cat_ids, f"{name} 的存量行关联应已清理"
+
+
+# ========== 增量 5 修正阶段：ingredient 挂食材 + 清零食/饮品错误副本 ==========
+
+@pytest.mark.asyncio
+async def test_migration_fixes_ingredient_and_cleans_side_copies(db):
+    """修正阶段：无父 ingredient 挂食材分组；零食/饮品维度下错误副本连同关联硬删；二次执行幂等。"""
+    from tests.conftest import test_session_factory
+
+    await _seed_legacy_tree()
+
+    # 构造修正场景（直插，绕过 service 守卫）：无父 ingredient + 零食/饮品维度下的错误副本及其关联
+    async with test_session_factory() as session:
+        res = await session.execute(select(Category.id).where(Category.type == "group", Category.name == "食材"))
+        shicai_id = res.scalar_one()
+
+        ing1 = Category(name="测试肉类", type="ingredient", parent_id=None)
+        ing2 = Category(name="测试蔬菜", type="ingredient", parent_id=None)
+        session.add_all([ing1, ing2])
+        await session.flush()
+
+        chef = User(
+            username="fix_chef", password_hash=hash_password("chef123"),
+            display_name="厨师", role="chef", is_active=True, force_pwd_change=False,
+        )
+        dish = Dish(name="修正测试菜", status="enabled", is_semifinished=False)
+        session.add_all([chef, dish])
+        await session.flush()
+        session.add(DishChef(dish_id=dish.id, chef_id=chef.id, status="published"))
+
+        # 错误副本：辣 挂 零食.口味；中餐 挂 饮品.种类（各带一条菜品关联）
+        for side in ("零食", "饮品"):
+            res = await session.execute(
+                select(Category.id).where(
+                    Category.type == "dimension", Category.name == ("口味" if side == "零食" else "种类"),
+                    Category.parent_id == (await session.execute(
+                        select(Category.id).where(Category.type == "group", Category.name == side)
+                    )).scalar_one(),
+                )
+            )
+            dim_id = res.scalar_one()
+            bad = Category(name="辣" if side == "零食" else "中餐",
+                           type="taste" if side == "零食" else "region", parent_id=dim_id)
+            session.add(bad)
+            await session.flush()
+            session.add(DishCategory(dish_id=dish.id, category_id=bad.id))
+
+        await session.commit()
+        ing_ids = [ing1.id, ing2.id]
+        dish_id = dish.id
+
+    await migrate_legacy_tags_to_tree()
+
+    # a) 无父 ingredient 已挂食材分组
+    res = await db.execute(select(Category).where(Category.id.in_(ing_ids)))
+    for c in res.scalars().all():
+        assert c.parent_id == shicai_id
+
+    # b) 零食/饮品维度下的活跃 L3 全部清空（硬删）
+    for side in ("零食", "饮品"):
+        side_kind = await _dim_id(db, side, "口味")
+        side_kind2 = await _dim_id(db, side, "种类")
+        res = await db.execute(
+            select(Category).where(
+                Category.parent_id.in_([side_kind, side_kind2]), Category.is_active == True  # noqa: E712
+            )
+        )
+        assert res.scalars().all() == [], f"{side} 维度下不应有活跃 L3"
+
+    # 无悬挂关联（dish_categories 指向已删行的行应一并删除）
+    res = await db.execute(
+        select(DishCategory).join(Category, DishCategory.category_id == Category.id).where(
+            Category.is_active == True  # noqa: E712
+        )
+    )
+    linked_ids = {dc.category_id for dc in res.scalars().all()}
+
+    # 软删/已删副本的 category_id 不应残留在 dish_categories（悬挂检查）
+    res = await db.execute(
+        select(DishCategory.category_id)
+        .outerjoin(Category, DishCategory.category_id == Category.id)
+        .where(Category.id == None)  # noqa: E711
+    )
+    assert res.all() == [], "不应存在悬挂 dish_categories 关联"
+
+    # 幂等：二次执行后各计数不变
+    res = await db.execute(select(Category).where(Category.is_active == True))  # noqa: E712
+    count_first = len(res.scalars().all())
+    await migrate_legacy_tags_to_tree()
+    res = await db.execute(select(Category).where(Category.is_active == True))  # noqa: E712
+    assert len(res.scalars().all()) == count_first
 
 
 @pytest.mark.asyncio
