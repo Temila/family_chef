@@ -221,7 +221,7 @@ export default function AdminCategoriesPage() {
           {ingredientChildren.length === 0 ? (
             <EmptyState icon="folder" text="暂无食材分类" />
           ) : (
-            <div className="mobile-card-list">
+            <div>
               {ingredientChildren.map(item => (
                 <Card key={item.id} variant="elevated" style={{ marginBottom: 'var(--md-spacing-2)'}}>
                   <div className="flex items-center gap-3 mb-4">
@@ -295,7 +295,7 @@ export default function AdminCategoriesPage() {
                     {isExpanded ? '收起 ▲' : `展开(${children.length}) ▼`}
                   </Button>
                   {isExpanded && (
-                    <div className="mobile-card-list" style={{ marginTop: 'var(--md-spacing-2)' }}>
+                    <div style={{ marginTop: 'var(--md-spacing-2)' }}>
                       {children.map(item => (
                         <div key={item.id} className="flex items-center gap-3" style={{ padding: 'var(--md-spacing-2) 0', borderTop: '1px solid var(--md-color-outline-variant)' }}>
                           <div style={{ flex: 1, fontSize: '0.9rem' }}>{item.name}</div>
