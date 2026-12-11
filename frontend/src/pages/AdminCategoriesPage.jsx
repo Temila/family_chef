@@ -213,11 +213,8 @@ export default function AdminCategoriesPage() {
       ) : !activeGroup ? (
         <EmptyState icon="folder" text="暂无分组数据" />
       ) : isIngredientTab ? (
-        /* 食材 tab：平铺子级管理，无第三级标签入口 */
+        /* 食材 tab：两层结构（L1 分组 → 二级分类），平铺管理，无维度/第三级 */
         <section className="section pt-0 pc-content-area">
-          <div style={{ fontSize: '0.8rem', color: 'var(--md-color-on-surface-variant)', marginBottom: 'var(--md-spacing-2)' }}>
-            食材分类无第三级标签
-          </div>
           {ingredientChildren.length === 0 ? (
             <EmptyState icon="folder" text="暂无食材分类" />
           ) : (
