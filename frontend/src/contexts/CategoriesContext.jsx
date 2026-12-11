@@ -11,6 +11,7 @@ const TYPE_META = {
   taste: { label: '口味', icon: '👅' },
   season: { label: '季节', icon: '🌤️' },
   ingredient: { label: '食材分类', icon: '🥬' },
+  group: { label: '分组', icon: '🍽️' },
 };
 
 export const CategoriesProvider = ({ children }) => {

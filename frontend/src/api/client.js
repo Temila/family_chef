@@ -90,6 +90,7 @@ class ApiClient {
     if (params.cuisines) params.cuisines.forEach(v => qs.append('cuisines', v));
     if (params.tastes) params.tastes.forEach(v => qs.append('tastes', v));
     if (params.seasons) params.seasons.forEach(v => qs.append('seasons', v));
+    if (params.groups) params.groups.forEach(v => qs.append('groups', v));
     if (params.favorites_only) qs.set('favorites_only', 'true');
     if (params.sort) qs.set('sort', params.sort);
     if (params.status) qs.set('status', params.status);

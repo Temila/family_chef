@@ -17,6 +17,14 @@ import Chip from '../components/primitives/Chip';
 import Modal from '../components/composites/Modal';
 import Sheet from '../components/composites/Sheet';
 
+// 点菜入口页静态配置：意图文案 → 分组分类名（按 name 与后端 seed 的 group 分类匹配，
+// 找不到对应分类时该按钮不渲染；「我全都要」始终渲染）
+const ENTRY_GROUPS = [
+  { name: '主食', label: '我饿了', icon: 'ramen-dining' },
+  { name: '零食', label: '我馋了', icon: 'cookie' },
+  { name: '饮品', label: '我渴了', icon: 'local-cafe' },
+];
+
 export default function OrderPage() {
   const navigate = useNavigate();
   const { user } = useAuth();
@@ -27,7 +35,8 @@ export default function OrderPage() {
 
   const regions = getByType('region');
   const cuisines = getByType('cuisine');
-  const filterTypes = useMemo(() => categoryTypes().filter(t => !['ingredient', 'cuisine', 'region'].includes(t.key)), [categoryTypes]);
+  // group 为入口页专用分组维度，不进高级筛选面板
+  const filterTypes = useMemo(() => categoryTypes().filter(t => !['ingredient', 'cuisine', 'region', 'group'].includes(t.key)), [categoryTypes]);
 
   const [dishes, setDishes] = useState([]);
   const [cart, setCart] = useState([]);
@@ -49,6 +58,14 @@ export default function OrderPage() {
   const [sortBy, setSortBy] = useState('name');
 
   const [showFilters, setShowFilters] = useState(false);
+
+  // 入口页状态机：'pick' 选分组入口 → 'browse' 分组菜单（服务端 groups 筛选）
+  const [stage, setStage] = useState('pick');
+  const [activeGroupId, setActiveGroupId] = useState(null);
+  const groups = getByType('group');
+  const currentGroupName = activeGroupId
+    ? (groups.find(g => g.id === activeGroupId)?.name ?? '全部菜品')
+    : '全部菜品';
 
   const [showChefPicker, setShowChefPicker] = useState(false);
   const [chefPickerDish, setChefPickerDish] = useState(null);
@@ -77,10 +94,12 @@ export default function OrderPage() {
       const ids = selectedFilters[t.key] || [];
       if (ids.length > 0) params[t.key + 's'] = ids;
     }
+    // 入口页选择的分组（主食/零食/饮品）走服务端 groups 筛选参数
+    if (activeGroupId) params.groups = [activeGroupId];
     if (favoritesOnly) params.favorites_only = true;
     if (sortBy) params.sort = sortBy;
     return params;
-  }, [searchQuery, selectedRegion, selectedCuisine, filterTypes, selectedFilters, favoritesOnly, sortBy]);
+  }, [searchQuery, selectedRegion, selectedCuisine, filterTypes, selectedFilters, activeGroupId, favoritesOnly, sortBy]);
 
   const loadDishes = useCallback(async () => {
     try {
@@ -305,6 +324,28 @@ export default function OrderPage() {
     // favoritesOnly and sortBy NOT reset (per UI-SPEC.md — 它们是 top-level 控件，不是 advanced filter)
   };
 
+  // 选择入口分组（「我全都要」传 null）：清空标签筛选后进入分组菜单。
+  // 重新拉取由 buildParams(activeGroupId 依赖) → loadDishes → 既有 useEffect 自动触发，
+  // 无需额外 effect（避免挂载/切换时双请求）。
+  const handlePickGroup = (groupId) => {
+    setActiveGroupId(groupId);
+    setSelectedFilters({});
+    setSelectedRegion(null);
+    setSelectedCuisine(null);
+    setPage(1);
+    setStage('browse');
+  };
+
+  // 返回入口页：清空分组与标签筛选，回到全量视角
+  const handleBackToPick = () => {
+    setStage('pick');
+    setActiveGroupId(null);
+    setSelectedFilters({});
+    setSelectedRegion(null);
+    setSelectedCuisine(null);
+    setPage(1);
+  };
+
   const renderChefAvatars = (published, size = 24) => (
     <div style={{ display: 'flex', }}>
       {published.slice(0, 3).map(c => (
@@ -340,7 +381,46 @@ export default function OrderPage() {
     <div className="page-container">
       <Header title={isAdmin ? '点菜预览' : '点菜'} />
 
-      <div className="search-bar">
+      {stage === 'browse' && (
+        /* 浏览态顶部：当前分组名 + 页内返回入口控件 */
+        <div style={{ display: 'flex', alignItems: 'center', gap: 'var(--md-spacing-2)', padding: '0 var(--md-spacing-4) var(--md-spacing-1)' }}>
+          <IconButton icon="arrow-back" ariaLabel="返回入口页" onClick={handleBackToPick} />
+          <span style={{ fontSize: '0.95rem', fontWeight: 600 }}>{currentGroupName}</span>
+        </div>
+      )}
+
+      {stage === 'pick' ? (
+        /* 入口页：我饿了/我馋了/我渴了 三个方形按钮横排 + 我全都要 通栏按钮（购物车底栏保留） */
+        <section className="section" style={{ paddingBottom: cartCount > 0 ? 140 : 80 }}>
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 'var(--md-spacing-2)' }}>
+            {ENTRY_GROUPS.map(entry => {
+              const group = groups.find(g => g.name === entry.name);
+              if (!group) return null;
+              return (
+                <Card
+                  key={entry.name}
+                  variant="elevated"
+                  onClick={() => handlePickGroup(group.id)}
+                  style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: 'var(--md-spacing-2)', padding: 'var(--md-spacing-5) var(--md-spacing-2)' }}
+                >
+                  <Icon name={entry.icon} size={36} />
+                  <div style={{ fontSize: '0.95rem', fontWeight: 600, fontFamily: 'var(--md-font-display)' }}>{entry.label}</div>
+                  <div style={{ fontSize: '0.75rem', color: 'var(--md-color-on-surface-variant)' }}>{entry.name}</div>
+                </Card>
+              );
+            })}
+          </div>
+          <Button
+            variant="filled"
+            style={{ width: '100%', marginTop: 'var(--md-spacing-4)' }}
+            onClick={() => handlePickGroup(null)}
+          >
+            我全都要
+          </Button>
+        </section>
+      ) : (
+        <>
+          <div className="search-bar">
         <span className="search-icon"><Icon name="search" size={20} /></span>
         <input
           type="text"
@@ -440,7 +520,11 @@ export default function OrderPage() {
           )}
 
           {filterTypes.map(t => {
-            const items = getByType(t.key);
+            const allItems = getByType(t.key);
+            // 标签按当前分组隔离：全局标签（parent_id 为 null）或归属当前分组的标签才显示
+            const items = activeGroupId
+              ? allItems.filter(cat => !cat.parent_id || cat.parent_id === activeGroupId)
+              : allItems;
             if (items.length === 0) return null;
             const meta = getTypeMeta(t.key);
             const selectedArr = selectedFilters[t.key] || [];
@@ -561,6 +645,8 @@ export default function OrderPage() {
             </div>
           )}
         </section>
+      )}
+        </>
       )}
 
       {!isAdmin && (

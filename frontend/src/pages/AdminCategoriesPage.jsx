@@ -108,7 +108,14 @@ export default function AdminCategoriesPage() {
     }
   };
 
-  const parentOptions = allCategories.filter(c => c.type === 'region' && activeType === 'cuisine');
+  // 父分类选项：cuisine→region 层级不变；口味/季节（标签类）可归属到 group 分组（主食/零食/饮品）；
+  // 其余类型（含 group 自身、region、ingredient）无父选项，沿用「无选项即隐藏父选择器」的既有行为
+  const LABEL_PARENT_TYPES = ['taste', 'season'];
+  const parentOptions = activeType === 'cuisine'
+    ? allCategories.filter(c => c.type === 'region')
+    : LABEL_PARENT_TYPES.includes(activeType)
+      ? allCategories.filter(c => c.type === 'group')
+      : [];
 
   return (
     <div className="page-container">
@@ -229,10 +236,12 @@ export default function AdminCategoriesPage() {
             onChange={(e) => setForm({ ...form, name: e.target.value })}
             placeholder="输入分类名称"
           />
-          {activeType === 'cuisine' && parentOptions.length > 0 && (
+          {parentOptions.length > 0 && (
             /* SC-10: select 保留 .form-input */
             <div style={{ marginBottom: 'var(--md-spacing-4)'}}>
-              <label style={{ display: 'block', fontSize: '0.85rem', fontWeight: 500, color: 'var(--md-color-on-surface-variant)', marginBottom: 'var(--md-spacing-1)'}}>所属种类</label>
+              <label style={{ display: 'block', fontSize: '0.85rem', fontWeight: 500, color: 'var(--md-color-on-surface-variant)', marginBottom: 'var(--md-spacing-1)'}}>
+                {activeType === 'cuisine' ? '所属种类' : '父分组（可选，归属到主食/零食/饮品）'}
+              </label>
               <select
                 className="form-input"
                 value={form.parent_id}

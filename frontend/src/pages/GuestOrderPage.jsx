@@ -22,6 +22,13 @@ async function guestFetch(url, options = {}) {
   return data;
 }
 
+// 访客点菜入口页静态配置：意图文案 → 分组分类名（与登录用户 OrderPage 保持一致）
+const ENTRY_GROUPS = [
+  { name: '主食', label: '我饿了', icon: 'ramen-dining' },
+  { name: '零食', label: '我馋了', icon: 'cookie' },
+  { name: '饮品', label: '我渴了', icon: 'local-cafe' },
+];
+
 export default function GuestOrderPage() {
   const { token } = useParams();
   const { showToast } = useToast();
@@ -41,6 +48,10 @@ export default function GuestOrderPage() {
   const [showFilters, setShowFilters] = useState(false);
   const [cartExpanded, setCartExpanded] = useState(false);
   const [submitting, setSubmitting] = useState(false);
+
+  // 入口页状态机：'pick' 选分组入口 → 'browse' 分组菜单（纯前端过滤）
+  const [stage, setStage] = useState('pick');
+  const [activeGroupId, setActiveGroupId] = useState(null);
 
   useEffect(() => {
     (async () => {
@@ -123,9 +134,33 @@ export default function GuestOrderPage() {
   const filteredCuisines = selectedRegion
     ? cuisines.filter(c => c.parent_id === selectedRegion)
     : cuisines;
-  const filterTypes = Object.keys(categoryTypes).filter(t => !['region', 'cuisine', 'ingredient'].includes(t));
+  // group 为入口页专用分组维度，不进高级筛选面板
+  const filterTypes = Object.keys(categoryTypes).filter(t => !['region', 'cuisine', 'ingredient', 'group'].includes(t));
 
-  const typeLabels = { region: '种类', cuisine: '菜系', taste: '口味', season: '季节', ingredient: '食材', other: '其他' };
+  const typeLabels = { region: '种类', cuisine: '菜系', taste: '口味', season: '季节', ingredient: '食材', group: '分组', other: '其他' };
+
+  const groups = categoryTypes.group || [];
+  const currentGroupName = activeGroupId
+    ? (groups.find(g => g.id === activeGroupId)?.name ?? '全部菜品')
+    : '全部菜品';
+
+  // 切换入口分组（「我全都要」传 null）：纯前端状态，清空标签筛选（无重新请求）
+  const handlePickGroup = (groupId) => {
+    setActiveGroupId(groupId);
+    setSelectedFilters({});
+    setSelectedRegion(null);
+    setSelectedCuisine(null);
+    setStage('browse');
+  };
+
+  // 返回入口页：清空分组与标签筛选
+  const handleBackToPick = () => {
+    setStage('pick');
+    setActiveGroupId(null);
+    setSelectedFilters({});
+    setSelectedRegion(null);
+    setSelectedCuisine(null);
+  };
 
   const filteredDishes = dishes.filter(dish => {
     if (searchQuery) {
@@ -135,6 +170,8 @@ export default function GuestOrderPage() {
       if (!nameMatch && !pinyinMatch) return false;
     }
     const dishCatIds = (dish.categories || []).map(c => c.id);
+    // 分组过滤：未归属当前分组的菜品只在「我全都要」全量菜单中出现
+    if (activeGroupId && !dishCatIds.includes(activeGroupId)) return false;
     if (selectedRegion && !dishCatIds.includes(selectedRegion)) return false;
     if (selectedCuisine && !dishCatIds.includes(selectedCuisine)) return false;
     for (const t of filterTypes) {
@@ -240,6 +277,52 @@ export default function GuestOrderPage() {
 
   return (
     <div className="guest-page">
+      {stage === 'browse' && (
+        /* 浏览态顶部：当前分组名 + 页内返回入口控件 */
+        <div style={{ display: 'flex', alignItems: 'center', gap: 'var(--md-spacing-2)', padding: '0 var(--md-spacing-4) var(--md-spacing-1)' }}>
+          <IconButton icon="arrow-back" ariaLabel="返回入口页" onClick={handleBackToPick} />
+          <span style={{ fontSize: '0.95rem', fontWeight: 600 }}>{currentGroupName}</span>
+        </div>
+      )}
+
+      {stage === 'pick' ? (
+        /* 入口页：我饿了/我馋了/我渴了 三个方形按钮横排 + 我全都要 通栏按钮（购物车底栏保留） */
+        <div style={{ padding: 'var(--md-spacing-4)', paddingBottom: cartCount > 0 ? 140 : 80 }}>
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 'var(--md-spacing-2)' }}>
+            {ENTRY_GROUPS.map(entry => {
+              const group = groups.find(g => g.name === entry.name);
+              if (!group) return null;
+              return (
+                <button
+                  key={entry.name}
+                  type="button"
+                  onClick={() => handlePickGroup(group.id)}
+                  style={{
+                    display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center',
+                    gap: 'var(--md-spacing-2)', padding: 'var(--md-spacing-5) var(--md-spacing-2)',
+                    background: 'var(--md-color-surface-container-lowest)',
+                    border: '1px solid var(--md-color-outline-variant)',
+                    borderRadius: 'var(--md-radius-md)',
+                    cursor: 'pointer', color: 'var(--md-color-on-surface)',
+                  }}
+                >
+                  <Icon name={entry.icon} size={36} />
+                  <span style={{ fontSize: '0.95rem', fontWeight: 600, fontFamily: 'var(--md-font-display)' }}>{entry.label}</span>
+                  <span style={{ fontSize: '0.75rem', color: 'var(--md-color-on-surface-variant)' }}>{entry.name}</span>
+                </button>
+              );
+            })}
+          </div>
+          <Button
+            variant="filled"
+            style={{ width: '100%', marginTop: 'var(--md-spacing-4)' }}
+            onClick={() => handlePickGroup(null)}
+          >
+            我全都要
+          </Button>
+        </div>
+      ) : (
+        <>
       <div className="search-bar">
         <span className="search-icon"><Icon name="search" size={20} /></span>
         <input
@@ -312,7 +395,11 @@ export default function GuestOrderPage() {
           )}
 
           {filterTypes.map(t => {
-            const items = categoryTypes[t] || [];
+            const allItems = categoryTypes[t] || [];
+            // 标签按当前分组隔离：全局标签（parent_id 为 null）或归属当前分组的标签才显示
+            const items = activeGroupId
+              ? allItems.filter(cat => !cat.parent_id || cat.parent_id === activeGroupId)
+              : allItems;
             if (items.length === 0) return null;
             const selectedArr = selectedFilters[t] || [];
             return (
@@ -357,6 +444,8 @@ export default function GuestOrderPage() {
             />
           ))}
         </div>
+      )}
+        </>
       )}
 
       <div className="cart-bar guest-cart-bar">

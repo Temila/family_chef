@@ -82,6 +82,8 @@ import {
   // Phase 17 必要扩展（ThemePage 入口 + 重置按钮）
   Palette as PaletteIcon,          // 🎨 — /theme 入口按钮（Header.D-18）
   RestartAlt as RestartAltIcon,    // 🔄 — ThemePage 重置默认主题按钮
+  Cookie as CookieIcon,            // 🍪 — 零食/我馋了（261211-ee9 点菜入口页，verified: dist/icons/cookie.js）
+  LocalCafe as LocalCafeIcon,      // ☕ — 饮品/我渴了（261211-ee9 点菜入口页，verified: dist/icons/local-cafe.js）
 } from '@material-symbols-svg/react';
 
 // 静态映射表：调用方 name → 内部 SVG 组件
@@ -152,6 +154,9 @@ const ICONS = {
   // Phase 17 必要扩展（ThemePage 入口 + 重置按钮）
   palette: PaletteIcon,
   'restart-alt': RestartAltIcon,
+  // 261211-ee9 必要扩展（点菜入口页分组按钮：主食/零食/饮品）— verified: dist/icons/{cookie,local-cafe}.js
+  cookie: CookieIcon,           // 🍪 — 零食/我馋了
+  'local-cafe': LocalCafeIcon,  // ☕ — 饮品/我渴了
 };
 
 export default function Icon({
