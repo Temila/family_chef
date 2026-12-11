@@ -18,9 +18,18 @@ from app.initial_data import (
     create_seed_test_dishes,
     create_preset_categories,
     create_initial_data,
+    create_group_categories,
+    create_dimension_nodes,
 )
 from app.models.dish import Dish
 from app.models.user import User
+
+
+@pytest.fixture(autouse=True)
+async def tree_base(enable_seed_env, patch_session_factory):
+    """三级树基座：新版 preset/seed 依赖 L1 分组与 L2 维度节点（conftest clean_db 之后执行）。"""
+    await create_group_categories()
+    await create_dimension_nodes()
 
 
 @pytest.fixture(autouse=True)
