@@ -324,26 +324,27 @@ export default function OrderPage() {
     // favoritesOnly and sortBy NOT reset (per UI-SPEC.md — 它们是 top-level 控件，不是 advanced filter)
   };
 
-  // 选择入口分组（「我全都要」传 null）：清空标签筛选后进入分组菜单。
+  // 共享分组切换逻辑：换分组必须清空标签/种类/菜系（不同分组标签体系不同，遗留选择会产生矛盾结果）。
   // 重新拉取由 buildParams(activeGroupId 依赖) → loadDishes → 既有 useEffect 自动触发，
   // 无需额外 effect（避免挂载/切换时双请求）。
-  const handlePickGroup = (groupId) => {
+  const applyGroupSelection = (groupId) => {
     setActiveGroupId(groupId);
     setSelectedFilters({});
     setSelectedRegion(null);
     setSelectedCuisine(null);
     setPage(1);
+  };
+
+  // 入口页选择分组（「我全都要」传 null）→ 进入分组菜单
+  const handlePickGroup = (groupId) => {
+    applyGroupSelection(groupId);
     setStage('browse');
   };
 
   // 返回入口页：清空分组与标签筛选，回到全量视角
   const handleBackToPick = () => {
+    applyGroupSelection(null);
     setStage('pick');
-    setActiveGroupId(null);
-    setSelectedFilters({});
-    setSelectedRegion(null);
-    setSelectedCuisine(null);
-    setPage(1);
   };
 
   const renderChefAvatars = (published, size = 24) => (
@@ -475,6 +476,26 @@ export default function OrderPage() {
             </div>
           }
         >
+          <div className="filter-section">
+            {/* 分组区块：全量/分组菜单下均可切换入口分组（与入口页进入效果一致）；「全部」或再次点击已选分组取消分组 */}
+            <div className="filter-section-label">{getTypeMeta('group').label}</div>
+            <div style={{ display: 'flex', flexWrap: 'wrap', gap: 'var(--md-spacing-2)', padding: '0 0 var(--md-spacing-1)'}}>
+              <Chip variant="filter" selected={!activeGroupId}
+                onClick={() => applyGroupSelection(null)}
+              >
+                全部
+              </Chip>
+              {groups.map(g => (
+                <Chip variant="filter" selected={activeGroupId === g.id}
+                  key={g.id}
+                  onClick={() => applyGroupSelection(activeGroupId === g.id ? null : g.id)}
+                >
+                  {g.name}
+                </Chip>
+              ))}
+            </div>
+          </div>
+
           <div className="filter-section">
             <div className="filter-section-label">{getTypeMeta('region').label}</div>
             <div style={{ display: 'flex', flexWrap: 'wrap', gap: 'var(--md-spacing-2)', padding: '0 0 var(--md-spacing-1)'}}>

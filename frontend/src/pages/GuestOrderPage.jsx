@@ -144,22 +144,25 @@ export default function GuestOrderPage() {
     ? (groups.find(g => g.id === activeGroupId)?.name ?? '全部菜品')
     : '全部菜品';
 
-  // 切换入口分组（「我全都要」传 null）：纯前端状态，清空标签筛选（无重新请求）
-  const handlePickGroup = (groupId) => {
+  // 共享分组切换逻辑：换分组必须清空标签/种类/菜系（不同分组标签体系不同，遗留选择会产生矛盾结果）。
+  // 纯前端状态，无重新请求（客户端过滤由 filteredDishes 的 activeGroupId 分支完成）。
+  const applyGroupSelection = (groupId) => {
     setActiveGroupId(groupId);
     setSelectedFilters({});
     setSelectedRegion(null);
     setSelectedCuisine(null);
+  };
+
+  // 入口页选择分组（「我全都要」传 null）→ 进入分组菜单
+  const handlePickGroup = (groupId) => {
+    applyGroupSelection(groupId);
     setStage('browse');
   };
 
   // 返回入口页：清空分组与标签筛选
   const handleBackToPick = () => {
+    applyGroupSelection(null);
     setStage('pick');
-    setActiveGroupId(null);
-    setSelectedFilters({});
-    setSelectedRegion(null);
-    setSelectedCuisine(null);
   };
 
   const filteredDishes = dishes.filter(dish => {
@@ -348,6 +351,28 @@ export default function GuestOrderPage() {
 
       {showFilters && (
         <div style={{ padding: '0 var(--md-spacing-4) var(--md-spacing-3)', borderBottom: '1px solid var(--md-color-outline-variant)' }}>
+          {groups.length > 0 && (
+            <div className="filter-section">
+              {/* 分组区块：全量/分组菜单下均可切换入口分组（与入口页进入效果一致）；「全部」或再次点击已选分组取消分组 */}
+              <div className="filter-section-label">{typeLabels.group}</div>
+              <div style={{ display: 'flex', flexWrap: 'wrap', gap: 'var(--md-spacing-2)', padding: '0 0 var(--md-spacing-1)'}}>
+                <Chip variant="filter" selected={!activeGroupId}
+                  onClick={() => applyGroupSelection(null)}
+                >
+                  全部
+                </Chip>
+                {groups.map(g => (
+                  <Chip variant="filter" selected={activeGroupId === g.id}
+                    key={g.id}
+                    onClick={() => applyGroupSelection(activeGroupId === g.id ? null : g.id)}
+                  >
+                    {g.name}
+                  </Chip>
+                ))}
+              </div>
+            </div>
+          )}
+
           {regions.length > 0 && (
             <div className="filter-section">
               <div className="filter-section-label">{typeLabels.region}</div>
