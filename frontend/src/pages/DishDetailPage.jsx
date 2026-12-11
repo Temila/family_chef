@@ -2,7 +2,6 @@ import { useState, useEffect, useCallback } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
 import { useAuth } from '../contexts/AuthContext';
 import { useToast } from '../contexts/ToastContext';
-import { useCategories } from '../contexts/CategoriesContext';
 import api from '../api/client';
 import Header from '../components/Header';
 import BottomBar from '../components/BottomBar';
@@ -17,7 +16,6 @@ export default function DishDetailPage() {
   const navigate = useNavigate();
   const { user } = useAuth();
   const { showToast } = useToast();
-  const { categoryTypes } = useCategories();
 
   // Phase 12 D-EMOJI-01: 食材分类 emoji → Icon 名称（经 <Icon name> 渲染）
   const ING_CATEGORY_ICONS = {
@@ -115,14 +113,16 @@ export default function DishDetailPage() {
 
   if (!dish) return null;
 
-  const dishCategoryGroups = categoryTypes()
-    .filter(t => t.key !== 'ingredient')
-    .map(t => ({
-      type: t.key,
-      meta: t,
-      items: (dish.categories || []).filter(c => c.type === t.key),
-    }))
-    .filter(g => g.items.length > 0);
+  // 三级树分类展示：(a) 分组归属（type=group 单独一行）；(b) 维度分区（L3 按 parent_name 归组，空值兜底「其他」）
+  const groupCats = (dish.categories || []).filter(c => c.type === 'group');
+  const dimensionGroupsMap = {};
+  for (const c of dish.categories || []) {
+    if (['region', 'cuisine', 'taste', 'season'].includes(c.type)) {
+      const key = c.parent_name || '其他';
+      (dimensionGroupsMap[key] = dimensionGroupsMap[key] || []).push(c.name);
+    }
+  }
+  const dimensionGroups = Object.entries(dimensionGroupsMap);
 
   return (
     <div className="page-container">
@@ -176,8 +176,13 @@ export default function DishDetailPage() {
         )}
 
         <div className="info-pills" style={{ marginBottom: 'var(--md-spacing-4)'}}>
-          {dishCategoryGroups.map(g => (
-            <span className="info-pill" key={g.type}>{g.meta.icon} {g.items.map(c => c.name).join('、')}</span>
+          {/* 分组归属行（三级树 L1） */}
+          {groupCats.length > 0 && (
+            <span className="info-pill">🍽️ {groupCats.map(c => c.name).join('、')}</span>
+          )}
+          {/* 维度分区行：按 parent_name 分组展示（依赖后端 CategoryInfo.parent_name 预加载） */}
+          {dimensionGroups.map(([dimName, items]) => (
+            <span className="info-pill" key={dimName}>{dimName}：{items.join('、')}</span>
           ))}
         </div>
 

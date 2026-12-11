@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback, useMemo } from 'react';
+import { useState, useEffect, useCallback } from 'react';
 import { useToast } from '../contexts/ToastContext';
 import { useCategories } from '../contexts/CategoriesContext';
 import api from '../api/client';
@@ -13,30 +13,29 @@ import Chip from '../components/primitives/Chip';
 import Modal from '../components/composites/Modal';
 import Icon from '../components/primitives/Icon';
 
+// 维度名 → L3 标签语义 type 映射（维度下新增标签时按所属维度决定 type）
+const DIMENSION_TYPE_MAP = {
+  '种类': 'region',
+  '菜系': 'cuisine',
+  '口味': 'taste',
+  '季节': 'season',
+};
+
 export default function AdminCategoriesPage() {
   const { showToast } = useToast();
-  const { categoryTypes, getTypeMeta, reload } = useCategories();
+  const { getTypeMeta, reload } = useCategories();
 
-  const [categories, setCategories] = useState([]);
   const [allCategories, setAllCategories] = useState([]);
   const [loading, setLoading] = useState(true);
-  // group 为系统 seed 管理的分组分类（主食/零食/饮品），管理页不列出、不可手动管理
-  const types = categoryTypes().filter(t => t.key !== 'group');
-  const [activeType, setActiveType] = useState(types.length > 0 ? types[0].key : 'region');
+  // L1 分组 tab（主食/零食/饮品/食材，系统预定不可增改删——后端守卫同步拦截）
+  const [activeGroupId, setActiveGroupId] = useState(null);
   const [showModal, setShowModal] = useState(false);
   const [editingItem, setEditingItem] = useState(null);
-  const [form, setForm] = useState({ name: '', parent_id: '', sort_order: 0 });
-
-  // 配置分组筛选作用域（null=全部）：仅对可按分组隔离的类型显示，与点菜页高级筛选作用域一致
-  const [scopeGroupId, setScopeGroupId] = useState(null);
-
-  // 可按分组隔离的类型：categoryTypes() 排除 cuisine/ingredient/region/group（对齐点菜页 filterTypes 写法）；
-  // cuisine 的父槽位被种类层级占用，region/ingredient 不参与分组隔离，group 自身不在管理页出现
-  const scopeableTypes = useMemo(() => categoryTypes().filter(t => !['cuisine', 'ingredient', 'region', 'group'].includes(t.key)), [categoryTypes]);
-  const scopeActive = scopeableTypes.some(t => t.key === activeType);
-
-  // 分组 Chip 数据源（系统 seed 的三个分组分类）
-  const groups = allCategories.filter(c => c.type === 'group');
+  // 新建模式二选一：'dimension'（分组下新增维度）| 'tag'（维度下新增标签）
+  const [modalMode, setModalMode] = useState('tag');
+  // 新建目标的父节点 id（维度模式下为 L1 分组 id；标签模式下为 L2 维度 id）
+  const [modalParentId, setModalParentId] = useState(null);
+  const [form, setForm] = useState({ name: '', sort_order: 0 });
 
   const loadAllCategories = useCallback(async () => {
     try {
@@ -50,27 +49,46 @@ export default function AdminCategoriesPage() {
     }
   }, [showToast]);
 
-  const filterCategories = useCallback(() => {
-    // 配置分组作用域：scope 生效时只显示归属该分组的标签（parent_id 匹配）
-    setCategories(allCategories.filter(c =>
-      c.type === activeType && (!scopeGroupId || c.parent_id === scopeGroupId)
-    ));
-  }, [allCategories, activeType, scopeGroupId]);
-
   useEffect(() => {
     // queueMicrotask 规避 set-state-in-effect
     queueMicrotask(() => { loadAllCategories(); });
   }, [loadAllCategories]);
 
+  // 首次加载后默认选中第一个分组 tab
   useEffect(() => {
-    // queueMicrotask 规避 set-state-in-effect
-    queueMicrotask(() => { filterCategories(); });
-  }, [filterCategories]);
+    if (activeGroupId === null && allCategories.length > 0) {
+      const firstGroup = allCategories.find(c => c.type === 'group');
+      if (firstGroup) setActiveGroupId(firstGroup.id);
+    }
+  }, [allCategories, activeGroupId]);
 
-  const openCreate = () => {
+  // L1 分组 tabs 数据源（主食/零食/饮品/食材）
+  const groups = allCategories.filter(c => c.type === 'group');
+  const activeGroup = groups.find(g => g.id === activeGroupId) || null;
+  const isIngredientTab = activeGroup?.name === '食材';
+
+  // 当前分组下的 L2 维度分区（食材分组无维度体系）
+  const dimensions = activeGroupId
+    ? allCategories.filter(c => c.type === 'dimension' && c.parent_id === activeGroupId)
+    : [];
+  // 食材 tab 的子级（type='ingredient' 保持，平铺管理）
+  const ingredientChildren = activeGroupId
+    ? allCategories.filter(c => c.parent_id === activeGroupId)
+    : [];
+
+  const openCreateDimension = () => {
     setEditingItem(null);
-    // 配置分组作用域生效时，新建标签自动归属当前分组（表单中父分组选择器隐藏，显示固定归属提示）
-    setForm({ name: '', parent_id: scopeGroupId ? scopeGroupId : '', sort_order: 0 });
+    setModalMode('dimension');
+    setModalParentId(activeGroupId);
+    setForm({ name: '', sort_order: 0 });
+    setShowModal(true);
+  };
+
+  const openCreateTag = (dim) => {
+    setEditingItem(null);
+    setModalMode('tag');
+    setModalParentId(dim.id);
+    setForm({ name: '', sort_order: 0 });
     setShowModal(true);
   };
 
@@ -78,7 +96,6 @@ export default function AdminCategoriesPage() {
     setEditingItem(item);
     setForm({
       name: item.name,
-      parent_id: item.parent_id || '',
       sort_order: item.sort_order || 0,
     });
     setShowModal(true);
@@ -86,23 +103,39 @@ export default function AdminCategoriesPage() {
 
   const handleSave = async () => {
     if (!form.name.trim()) {
-      showToast('请输入分类名称', 'error');
+      showToast('请输入名称', 'error');
       return;
     }
     try {
-      const data = {
-        name: form.name,
-        type: activeType,
-        // 配置分组作用域生效时锁定归属为当前分组（新建预置 + 编辑锁定）
-        parent_id: scopeGroupId ? scopeGroupId : (form.parent_id ? parseInt(form.parent_id) : null),
-        sort_order: form.sort_order || 0,
-      };
-
       if (editingItem) {
-        await api.updateCategory(editingItem.id, data);
+        // 编辑模式仅允许改 name/sort_order（type/parent 锁定不提交）
+        await api.updateCategory(editingItem.id, {
+          name: form.name,
+          sort_order: form.sort_order || 0,
+        });
         showToast('更新成功');
+      } else if (modalMode === 'dimension') {
+        await api.createCategory({
+          name: form.name,
+          type: 'dimension',
+          parent_id: modalParentId,
+          sort_order: form.sort_order || 0,
+        });
+        showToast('创建成功');
       } else {
-        await api.createCategory(data);
+        // 维度下新增标签：type 按所属维度映射（种类→region、菜系→cuisine、口味→taste、季节→season）
+        const dim = allCategories.find(c => c.id === modalParentId);
+        const tagType = DIMENSION_TYPE_MAP[dim?.name];
+        if (!tagType) {
+          showToast('该维度暂不支持新增标签', 'error');
+          return;
+        }
+        await api.createCategory({
+          name: form.name,
+          type: tagType,
+          parent_id: modalParentId,
+          sort_order: form.sort_order || 0,
+        });
         showToast('创建成功');
       }
       setShowModal(false);
@@ -125,126 +158,120 @@ export default function AdminCategoriesPage() {
     }
   };
 
-  // 父分类选项：cuisine→region 层级不变；口味/季节（标签类）可归属到 group 分组（主食/零食/饮品）；
-  // 其余类型（含 group 自身、region、ingredient）无父选项，沿用「无选项即隐藏父选择器」的既有行为
-  const LABEL_PARENT_TYPES = ['taste', 'season'];
-  const parentOptions = activeType === 'cuisine'
-    ? allCategories.filter(c => c.type === 'region')
-    : LABEL_PARENT_TYPES.includes(activeType)
-      ? allCategories.filter(c => c.type === 'group')
-      : [];
+  // 该节点下是否有子级（维度有子级时禁删——后端子分类检查同步兜底）
+  const hasChildren = (id) => allCategories.some(c => c.parent_id === id);
 
   return (
     <div className="page-container">
       <Header
         title="分类管理"
         actions={
-          <div className="header-action-bar" style={{ display: 'flex', gap: 'var(--md-spacing-2)'}}>
-            <Button variant="filled" size="sm" onClick={openCreate}>+ 添加</Button>
-          </div>
+          !isIngredientTab && activeGroupId ? (
+            <div className="header-action-bar" style={{ display: 'flex', gap: 'var(--md-spacing-2)'}}>
+              <Button variant="filled" size="sm" onClick={openCreateDimension}>+ 新增维度</Button>
+            </div>
+          ) : isIngredientTab ? (
+            <div className="header-action-bar" style={{ display: 'flex', gap: 'var(--md-spacing-2)'}}>
+              <Button variant="filled" size="sm" onClick={() => { setEditingItem(null); setModalMode('tag'); setModalParentId(activeGroupId); setForm({ name: '', sort_order: 0 }); setShowModal(true); }}>+ 添加</Button>
+            </div>
+          ) : null
         }
       />
 
+      {/* L1 分组 tabs：纯切换，无任何增改删控件（L1 系统预定） */}
       <div style={{ display: 'flex', flexWrap: 'wrap', gap: 'var(--md-spacing-2)', padding: '0 var(--md-spacing-4) var(--md-spacing-3)'}}>
-        {types.map(t => (
-          <Chip variant="filter" selected={activeType === t.key}
-            key={t.key}
+        {groups.map(g => (
+          <Chip variant="filter" selected={activeGroupId === g.id}
+            key={g.id}
 
-            onClick={() => { setActiveType(t.key); setScopeGroupId(null); }}
+            onClick={() => setActiveGroupId(g.id)}
           >
-            {t.icon} {t.label}
+            {g.name}
           </Chip>
         ))}
       </div>
 
-      {scopeActive && groups.length > 0 && (
-        /* 配置分组筛选行：仅对可按分组隔离的类型显示（口味/季节及未来新标签类型），
-           将三个分组的标签配置完全独立开（全部=该类型全部标签） */
-        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 'var(--md-spacing-2)', padding: '0 var(--md-spacing-4) var(--md-spacing-3)'}}>
-          <Chip variant="filter" selected={!scopeGroupId}
-            onClick={() => setScopeGroupId(null)}
-          >
-            全部
-          </Chip>
-          {groups.map(g => (
-            <Chip variant="filter" selected={scopeGroupId === g.id}
-              key={g.id}
-
-              onClick={() => setScopeGroupId(g.id)}
-            >
-              {g.name}
-            </Chip>
-          ))}
-        </div>
-      )}
-
       {loading ? (
         <Loading />
-      ) : categories.length === 0 ? (
-        <EmptyState icon="folder" text="暂无分类数据" />
-      ) : (
+      ) : !activeGroup ? (
+        <EmptyState icon="folder" text="暂无分组数据" />
+      ) : isIngredientTab ? (
+        /* 食材 tab：平铺子级管理，无第三级标签入口 */
         <section className="section pt-0 pc-content-area">
-          <div className="pc-data-table-wrap">
-            <table className="pc-data-table">
-              <thead>
-                <tr>
-                  <th>名称</th>
-                  <th>类型</th>
-                  {activeType === 'cuisine' && <th>所属种类</th>}
-                  {scopeActive && <th>所属分组</th>}
-                  <th>排序</th>
-                  <th>状态</th>
-                  <th>操作</th>
-                </tr>
-              </thead>
-              <tbody>
-                {categories.map(item => {
-                  const parent = item.parent_id ? allCategories.find(c => c.id === item.parent_id) : null;
-                  return (
-                    <tr key={item.id}>
-                      <td style={{ fontWeight: 600 }}>{item.name}</td>
-                      <td>{getTypeMeta(item.type).label}</td>
-                      {activeType === 'cuisine' && <td>{parent ? parent.name : '-'}</td>}
-                      {/* 可隔离类型的 parent 即分组归属（全部模式下也能看到标签归属哪个分组） */}
-                      {scopeActive && <td>{parent ? parent.name : '-'}</td>}
-                      <td>{item.sort_order}</td>
-                      <td><Icon name={item.is_active ? 'check' : 'close'} size={18} /></td>
-                      <td>
-                        <div className="pc-action-btns">
-                          <Button variant="outlined" size="sm" onClick={() => openEdit(item)}>编辑</Button>
-                          <Button
-                            variant="outlined"
-                            size="sm"
-                            onClick={() => handleDelete(item.id)}
-                            style={{ borderColor: 'var(--md-color-error)', color: 'var(--md-color-error)' }}
-                          >
-                            删除
-                          </Button>
-                        </div>
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
+          <div style={{ fontSize: '0.8rem', color: 'var(--md-color-on-surface-variant)', marginBottom: 'var(--md-spacing-2)' }}>
+            食材分类无第三级标签
           </div>
-
-          <div className="mobile-card-list">
-            {categories.map(item => {
-              const parent = item.parent_id ? allCategories.find(c => c.id === item.parent_id) : null;
-              return (
+          {ingredientChildren.length === 0 ? (
+            <EmptyState icon="folder" text="暂无食材分类" />
+          ) : (
+            <div className="mobile-card-list">
+              {ingredientChildren.map(item => (
                 <Card key={item.id} variant="elevated" style={{ marginBottom: 'var(--md-spacing-2)'}}>
                   <div className="flex items-center gap-3 mb-4">
-                      <div style={{ flex: 1 }}>
-                        <div style={{ fontWeight: 600 }}>{item.name}</div>
-                        <div style={{ fontSize: '0.8rem', color: 'var(--md-color-on-surface-variant)' }}>
-                          {getTypeMeta(item.type).label}
-                          {parent ? ` · ${scopeActive ? '归属分组: ' : ''}${parent.name}` : ''}
-                        </div>
+                    <div style={{ flex: 1 }}>
+                      <div style={{ fontWeight: 600 }}>{item.name}</div>
+                      <div style={{ fontSize: '0.8rem', color: 'var(--md-color-on-surface-variant)' }}>
+                        {getTypeMeta(item.type).label}
                       </div>
                     </div>
-                    <div className="flex gap-3">
-                      <Button variant="outlined" size="sm" className="flex-1" onClick={() => openEdit(item)}>编辑</Button>
+                  </div>
+                  <div className="flex gap-3">
+                    <Button variant="outlined" size="sm" className="flex-1" onClick={() => openEdit(item)}>编辑</Button>
+                    <Button
+                      variant="outlined"
+                      size="sm"
+                      onClick={() => handleDelete(item.id)}
+                      style={{ borderColor: 'var(--md-color-error)', color: 'var(--md-color-error)' }}
+                    >
+                      删除
+                    </Button>
+                  </div>
+                </Card>
+              ))}
+            </div>
+          )}
+        </section>
+      ) : (
+        /* 主食/零食/饮品 tab：按维度分区管理（L2 维度 → L3 标签） */
+        <section className="section pt-0 pc-content-area">
+          {dimensions.length === 0 ? (
+            <EmptyState icon="folder" text="该分组暂无维度，点击右上角新增" />
+          ) : dimensions.map(dim => (
+            <Card key={dim.id} variant="elevated" style={{ marginBottom: 'var(--md-spacing-3)'}}>
+              <div className="flex items-center gap-3 mb-4">
+                <div style={{ flex: 1, display: 'flex', alignItems: 'center', gap: 'var(--md-spacing-2)' }}>
+                  <span style={{ fontSize: '0.95rem', fontWeight: 600 }}>{dim.name}</span>
+                  <span style={{ fontSize: '0.75rem', color: 'var(--md-color-on-surface-variant)' }}>维度</span>
+                </div>
+                <Button variant="outlined" size="sm" onClick={() => openEdit(dim)}>改名</Button>
+                <Button
+                  variant="outlined"
+                  size="sm"
+                  disabled={hasChildren(dim.id)}
+                  title={hasChildren(dim.id) ? '该维度下有标签，无法删除' : '删除维度'}
+                  onClick={() => {
+                    if (hasChildren(dim.id)) {
+                      showToast('该维度下有标签，无法删除', 'error');
+                      return;
+                    }
+                    handleDelete(dim.id);
+                  }}
+                  style={hasChildren(dim.id) ? { opacity: 0.5 } : { borderColor: 'var(--md-color-error)', color: 'var(--md-color-error)' }}
+                >
+                  删除
+                </Button>
+              </div>
+
+              {allCategories.filter(c => c.parent_id === dim.id).length === 0 ? (
+                <div style={{ fontSize: '0.8rem', color: 'var(--md-color-on-surface-variant)', marginBottom: 'var(--md-spacing-2)' }}>
+                  暂无标签
+                </div>
+              ) : (
+                <div className="mobile-card-list">
+                  {allCategories.filter(c => c.parent_id === dim.id).map(item => (
+                    <div key={item.id} className="flex items-center gap-3" style={{ padding: 'var(--md-spacing-2) 0', borderTop: '1px solid var(--md-color-outline-variant)' }}>
+                      <div style={{ flex: 1, fontSize: '0.9rem' }}>{item.name}</div>
+                      <Button variant="outlined" size="sm" onClick={() => openEdit(item)}>编辑</Button>
                       <Button
                         variant="outlined"
                         size="sm"
@@ -254,10 +281,15 @@ export default function AdminCategoriesPage() {
                         删除
                       </Button>
                     </div>
-                </Card>
-              );
-            })}
-          </div>
+                  ))}
+                </div>
+              )}
+
+              <div style={{ marginTop: 'var(--md-spacing-2)' }}>
+                <Button variant="tonal" size="sm" onClick={() => openCreateTag(dim)}>+ 新增标签</Button>
+              </div>
+            </Card>
+          ))}
         </section>
       )}
 
@@ -265,7 +297,13 @@ export default function AdminCategoriesPage() {
         <Modal
           open
           onClose={() => setShowModal(false)}
-          title={editingItem ? '编辑分类' : `添加${getTypeMeta(activeType).label}`}
+          title={
+            editingItem
+              ? '编辑分类'
+              : modalMode === 'dimension'
+                ? '新增维度'
+                : isIngredientTab ? '添加食材分类' : '新增标签'
+          }
           actions={[
             <Button key="cancel" variant="tonal" onClick={() => setShowModal(false)}>取消</Button>,
             <Button key="save" variant="filled" onClick={handleSave}>保存</Button>,
@@ -277,28 +315,15 @@ export default function AdminCategoriesPage() {
             onChange={(e) => setForm({ ...form, name: e.target.value })}
             placeholder="输入分类名称"
           />
-          {scopeGroupId && (
-            /* 配置分组作用域生效：固定归属提示（新建/编辑自动归属当前分组，父分组选择器隐藏） */
+          {/* 新建模式的固定归属提示（type/parent 由入口决定，不可改）；编辑模式锁定归属 */}
+          {!editingItem && modalMode === 'dimension' && (
             <div style={{ marginBottom: 'var(--md-spacing-4)', fontSize: '0.85rem', color: 'var(--md-color-on-surface-variant)' }}>
-              归属分组：{groups.find(g => g.id === scopeGroupId)?.name ?? '-'}
+              归属分组：{activeGroup?.name ?? '-'}
             </div>
           )}
-          {!scopeGroupId && parentOptions.length > 0 && (
-            /* SC-10: select 保留 .form-input */
-            <div style={{ marginBottom: 'var(--md-spacing-4)'}}>
-              <label style={{ display: 'block', fontSize: '0.85rem', fontWeight: 500, color: 'var(--md-color-on-surface-variant)', marginBottom: 'var(--md-spacing-1)'}}>
-                {activeType === 'cuisine' ? '所属种类' : '父分组（可选，归属到主食/零食/饮品）'}
-              </label>
-              <select
-                className="form-input"
-                value={form.parent_id}
-                onChange={(e) => setForm({ ...form, parent_id: e.target.value })}
-              >
-                <option value="">无</option>
-                {parentOptions.map(p => (
-                  <option key={p.id} value={p.id}>{p.name}</option>
-                ))}
-              </select>
+          {!editingItem && modalMode === 'tag' && !isIngredientTab && (
+            <div style={{ marginBottom: 'var(--md-spacing-4)', fontSize: '0.85rem', color: 'var(--md-color-on-surface-variant)' }}>
+              归属维度：{allCategories.find(c => c.id === modalParentId)?.name ?? '-'}
             </div>
           )}
           <Input

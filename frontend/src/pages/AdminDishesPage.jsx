@@ -22,11 +22,14 @@ export default function AdminDishesPage() {
   const { isAdmin } = useAuth();
   const [searchParams, setSearchParams] = useSearchParams();
   const { showToast } = useToast();
-  const { getByType, getTypeMeta, categoryTypes, allCategories: contextCategories } = useCategories();
+  const { getByType, getTypeMeta, allCategories: contextCategories } = useCategories();
 
-  const dishCategoryTypes = useMemo(() => categoryTypes().filter(t => t.key !== 'ingredient'), [categoryTypes]);
   const ingredientCategories = getByType('ingredient');
   const allCategories = contextCategories;
+
+  // 表单「分组（必选）」候选：主食/零食/饮品（L1 分组，三级树必选入口；食材分组不参与菜品分组）
+  const FORM_GROUP_NAMES = ['主食', '零食', '饮品'];
+  const formGroups = allCategories.filter(c => c.type === 'group' && FORM_GROUP_NAMES.includes(c.name));
 
   const [dishes, setDishes] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -63,6 +66,8 @@ export default function AdminDishesPage() {
 
   const [showAdvFilter, setShowAdvFilter] = useState(false);
   const [advCategoryIds, setAdvCategoryIds] = useState([]);
+  // 高级筛选的分组作用域（null=全部）：与 L3 标签正交，走服务端 groups 参数（AND 语义）
+  const [advGroupId, setAdvGroupId] = useState(null);
   const [sfFilter, setSfFilter] = useState('all');
 
   const [showAddIngModal, setShowAddIngModal] = useState(false);
@@ -92,13 +97,9 @@ export default function AdminDishesPage() {
       if (sfFilter === 'semifinished') params.is_semifinished = true;
       else if (sfFilter === 'normal') params.is_semifinished = false;
       if (searchQuery) params.search = searchQuery;
-      if (advCategoryIds.length > 0) {
-        for (const t of dishCategoryTypes) {
-          const typeCats = getByType(t.key);
-          const ids = advCategoryIds.filter(id => typeCats.some(c => c.id === id));
-          if (ids.length) params[t.key + 's'] = ids;
-        }
-      }
+      // 三级树筛选：分组走 groups 参数（AND 语义），L3 标签平铺走 category_ids（任一命中）
+      if (advCategoryIds.length > 0) params.category_ids = advCategoryIds;
+      if (advGroupId) params.groups = [advGroupId];
       const res = await api.getDishes(params);
       setDishes(res.items || []);
     } catch {
@@ -106,7 +107,7 @@ export default function AdminDishesPage() {
     } finally {
       setLoading(false);
     }
-  }, [sfFilter, searchQuery, advCategoryIds, dishCategoryTypes, getByType, showToast]);
+  }, [sfFilter, searchQuery, advCategoryIds, advGroupId, showToast]);
 
   const openEdit = useCallback(async (dish) => {
     try {
@@ -209,25 +210,32 @@ export default function AdminDishesPage() {
     });
   }, [searchParams, dishes, openEdit, setSearchParams]);
 
-  const regions = allCategories.filter(c => c.type === 'region');
-  const dishCatsByType = {};
-  for (const t of dishCategoryTypes) {
-    if (t.key !== 'region') {
-      dishCatsByType[t.key] = allCategories.filter(c => c.type === t.key);
-    }
-  }
+  // 三级树派生：表单当前分组（category_ids 中 type=group 的 id，反查自 allCategories）
+  const formGroup = form.category_ids.find(id => formGroups.some(g => g.id === id)) || null;
+  // 选中分组后的维度分区及其 L3 子级
+  const formDimensions = formGroup
+    ? allCategories.filter(c => c.type === 'dimension' && c.parent_id === formGroup)
+    : [];
 
-  const cuisines = allCategories.filter(c => c.type === 'cuisine');
+  // 切换表单分组：移除旧分组 id 及其维度下已选 L3 id（避免跨组脏数据）
+  const switchFormGroup = (groupId) => {
+    if (formGroup === groupId) return; // 分组必选单选，点已选分组不取消
+    const oldDims = formGroup
+      ? allCategories.filter(c => c.type === 'dimension' && c.parent_id === formGroup)
+      : [];
+    const oldL3Ids = allCategories
+      .filter(c => c.parent_id && oldDims.some(d => d.id === c.parent_id))
+      .map(c => c.id);
+    setForm(prev => ({
+      ...prev,
+      category_ids: prev.category_ids.filter(id => id !== formGroup && !oldL3Ids.includes(id)).concat(groupId),
+    }));
+  };
 
-  const selectedRegionIds = form.category_ids.filter(id => regions.some(r => r.id === id));
-  const filteredCuisines = selectedRegionIds.length > 0
-    ? cuisines.filter(c => selectedRegionIds.includes(c.parent_id))
-    : cuisines;
-
-  const advSelectedRegionIds = advCategoryIds.filter(id => regions.some(r => r.id === id));
-  const advFilteredCuisines = advSelectedRegionIds.length > 0
-    ? cuisines.filter(c => advSelectedRegionIds.includes(c.parent_id))
-    : cuisines;
+  // 高级筛选选中分组的维度分区
+  const advDimensions = advGroupId
+    ? allCategories.filter(c => c.type === 'dimension' && c.parent_id === advGroupId)
+    : [];
 
   const filteredIngForDropdown = allIngredients
     .filter(i => !form.ingredient_ids.includes(i.id))
@@ -283,6 +291,11 @@ export default function AdminDishesPage() {
   const handleSave = async () => {
     if (!form.name.trim()) {
       showToast('请输入菜名', 'error');
+      return;
+    }
+    // D-03 分组必选：category_ids 必须恰好含一个 group 类型 id（存量无分组菜品编辑时强制补选）
+    if (!formGroup) {
+      showToast('请先选择分组（主食/零食/饮品）', 'error');
       return;
     }
     try {
@@ -539,7 +552,7 @@ export default function AdminDishesPage() {
         />
         <div style={{ display: 'flex', gap: 'var(--md-spacing-1)', marginRight: 'var(--md-spacing-1)'}}>
           <Button variant="filled" size="sm" className="btn-search" onClick={loadDishes}>搜索</Button>
-          <Button variant="tonal" size="sm" className="btn-search" onClick={() => { setSearchQuery(''); setAdvCategoryIds([]); }}>清空</Button>
+          <Button variant="tonal" size="sm" className="btn-search" onClick={() => { setSearchQuery(''); setAdvCategoryIds([]); setAdvGroupId(null); }}>清空</Button>
         </div>
       </div>
 
@@ -558,26 +571,39 @@ export default function AdminDishesPage() {
           title="高级筛选 — 菜品"
           footer={
             <div className="flex gap-3" style={{ width: '100%' }}>
-              <Button variant="tonal" className="flex-1" onClick={() => { setAdvCategoryIds([]); setSfFilter('all'); }}>清空</Button>
+              <Button variant="tonal" className="flex-1" onClick={() => { setAdvCategoryIds([]); setAdvGroupId(null); setSfFilter('all'); }}>清空</Button>
               <Button variant="filled" className="flex-1" onClick={() => setShowAdvFilter(false)}>应用</Button>
             </div>
           }
         >
-          {renderCategorySection(getTypeMeta('region').label, regions, advCategoryIds, (id) => {
-            setAdvCategoryIds(prev => {
-              if (prev.includes(id)) {
-                const childCuisineIds = cuisines.filter(c => c.parent_id === id).map(c => c.id);
-                return prev.filter(x => x !== id && !childCuisineIds.includes(x));
-              }
-              return [...prev, id];
-            });
-          })}
-          {dishCategoryTypes.filter(t => t.key !== 'region').map(t => {
-            const items = t.key === 'cuisine' ? advFilteredCuisines : (dishCatsByType[t.key] || []);
-            return <div key={t.key}>{renderCategorySection(t.label, items, advCategoryIds, (id) => {
+          {/* 分组 Chip 行（含「全部」）：选择后下方仅展示该分组的维度分区（D-02 分组式筛选） */}
+          <div className="filter-section">
+            <div className="filter-section-label">分组</div>
+            <div style={{ display: 'flex', flexWrap: 'wrap', gap: 'var(--md-spacing-2)', padding: '0 0 var(--md-spacing-1)'}}>
+              <Chip variant="filter" selected={!advGroupId}
+                onClick={() => setAdvGroupId(null)}
+              >
+                全部
+              </Chip>
+              {formGroups.map(g => (
+                <Chip variant="filter" selected={advGroupId === g.id}
+                  key={g.id}
+                  onClick={() => setAdvGroupId(g.id)}
+                >
+                  {g.name}
+                </Chip>
+              ))}
+            </div>
+          </div>
+
+          {/* 选中分组的维度分区：仅该组 L3 可选（多选 toggle 进 advCategoryIds） */}
+          {advDimensions.map(dim => {
+            const children = allCategories.filter(c => c.parent_id === dim.id);
+            return <div key={dim.id}>{renderCategorySection(dim.name, children, advCategoryIds, (id) => {
               setAdvCategoryIds(prev => prev.includes(id) ? prev.filter(x => x !== id) : [...prev, id]);
             })}</div>;
           })}
+
           <div className="filter-section">
             <div className="filter-section-label">半成品</div>
             <div style={{ display: 'flex', flexWrap: 'wrap', gap: 'var(--md-spacing-1)' }}>
@@ -806,12 +832,29 @@ export default function AdminDishesPage() {
               </div>
 
               <div style={{ marginBottom: 'var(--md-spacing-4)'}}>
-                <label style={{ display: 'block', fontSize: '0.85rem', fontWeight: 500, color: 'var(--md-color-on-surface-variant)', marginBottom: 'var(--md-spacing-1)'}}>分类</label>
-              {renderCategorySection(getTypeMeta('region').label, regions, form.category_ids, toggleCategory)}
-              {dishCategoryTypes.filter(t => t.key !== 'region').map(t => {
-                const items = t.key === 'cuisine' ? filteredCuisines : (dishCatsByType[t.key] || []);
-                return <div key={t.key}>{renderCategorySection(t.label, items, form.category_ids, toggleCategory)}</div>;
-              })}
+                <label style={{ display: 'block', fontSize: '0.85rem', fontWeight: 500, color: 'var(--md-color-on-surface-variant)', marginBottom: 'var(--md-spacing-1)'}}>分类（分组必选）</label>
+
+                {/* D-03 分组必选：三个 Chip 单选，切换时移除旧组及维度下已选 L3 */}
+                <div style={{ display: 'flex', flexWrap: 'wrap', gap: 'var(--md-spacing-1)', marginBottom: 'var(--md-spacing-2)'}}>
+                  {formGroups.map(g => (
+                    <Chip variant="filter" selected={formGroup === g.id}
+                      key={g.id}
+                      onClick={() => switchFormGroup(g.id)}
+                    >
+                      {g.name}
+                    </Chip>
+                  ))}
+                </div>
+
+                {/* 选中分组后渲染维度分区（未选分组时提示） */}
+                {!formGroup ? (
+                  <div style={{ fontSize: '0.8rem', color: 'var(--md-color-on-surface-variant)' }}>请先选择分组</div>
+                ) : (
+                  formDimensions.map(dim => {
+                    const children = allCategories.filter(c => c.parent_id === dim.id);
+                    return <div key={dim.id}>{renderCategorySection(dim.name, children, form.category_ids, toggleCategory)}</div>;
+                  })
+                )}
               </div>
 
               <div style={{ marginBottom: 'var(--md-spacing-4)', position: 'relative' }} ref={ingDropdownRef}>
