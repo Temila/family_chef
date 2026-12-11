@@ -157,3 +157,34 @@ metrics:
 - ⏸ 手动冒烟（留 UAT）：全量菜单 → 高级筛选 → 点「饮品」Chip → 菜单立即只剩饮品菜品、标签区块切为饮品体系；再点「饮品」或「全部」→ 恢复全量
 
 **Self-Check: PASSED**（提交 c2893a5 存在于 dev；仅两页面文件入库，.planning/ 未提交）
+
+## 增量 3：分类管理分组隔离与守卫
+
+**验收反馈：** 管理端 /admin/categories 页面出现「分组」tab 且可增删改三个系统分组分类；三个分组的标签配置未隔离，管理不便。
+
+**改动（两个提交）：**
+
+**后端守卫 + 测试（commit `11e1825`）：**
+1. `category_service.create_category`：`category_type == 'group'` → `ValueError('分组分类由系统管理，不允许手动创建')`
+2. `category_service.update_category`：目标分类 type=group → `'分组分类由系统管理，不允许修改'`；请求把类型改为 group → `'不允许将分类改为分组类型'`（守卫在字段赋值之前，group 分类任何字段都不可改）
+3. `category_service.delete_category`：type=group → `'分组分类由系统管理，不允许删除'`（置于子分类检查之前）
+4. 路由既有 ValueError→400 转换覆盖三个端点，零改动
+5. 新增 `backend/tests/test_group_category_guard.py` 6 用例（走 httpx AsyncClient + 既有 admin_token 鉴权 fixture，seed 走 create_group_categories 真实链路）：create 拒绝 / update 改名拒绝 / update 改 type 拒绝 / delete 拒绝 / taste CRUD 不误伤（201→200→204）/ taste 挂 group 父分类归属链路（scope=主食 新建契约 → parent_id === 主食 id）
+
+**前端分组隔离（commit `71fc376`，仅 AdminCategoriesPage.jsx）：**
+1. 类型 tabs 过滤 `t.key !== 'group'`（中文注释说明系统管理语义）
+2. 新增 `scopeGroupId` state（null=全部）+ `scopeableTypes` useMemo（`categoryTypes()` 排除 cuisine/ingredient/region/group，对齐点菜页 OrderPage filterTypes 写法与注释）+ `scopeActive` 判定；筛选 Chip 行（全部/主食/零食/饮品，数据源 `allCategories.filter(type==='group')`）仅 `scopeActive && groups.length > 0` 时渲染
+3. `filterCategories` 追加 `(!scopeGroupId || c.parent_id === scopeGroupId)` 过滤；切换类型 tab 时重置 scopeGroupId=null（避免跨类型残留）
+4. scope 生效：`openCreate` 预置 form.parent_id=scopeGroupId；Modal 隐藏父分组选择器、显示固定提示「归属分组：主食」；`handleSave` 强制 `parent_id = scopeGroupId`（新建预置 + 编辑锁定双保险）。「全部」模式行为与之前完全一致
+5. PC 表格新增「所属分组」列（scopeActive 时，parent.name 即分组名）；移动端卡片 secondary 行 scopeActive 时显式标注「归属分组: xxx」；cuisine 既有「所属种类」列不变
+
+**验证：**
+- ✅ `cd backend && uv run pytest tests/test_group_category_guard.py` — 6 passed
+- ✅ `cd frontend && npm run build` 通过
+- ✅ 既有测试冒烟：test_dish_group_filter.py + test_initial_data.py — 9 passed（pytest 9.0.3 环境下；期间 dev 环境曾被外部 `uv sync` 清掉，已用 `uv sync --extra dev` 恢复）
+- ✅ 手动链路自检（代码走查 + 测试双确认）：scope=主食 新建 taste → openCreate 预置 parent_id=主食id → handleSave 强制 scopeGroupId → POST 201 且响应 parent_id === 主食 id（test_taste_with_group_parent_created）→ filterCategories 按 parent_id 匹配显示
+- ⏸ 手动冒烟（留 UAT）：/admin/categories 无「分组」tab；口味/季节下出现配置分组 Chip 行；scope=主食 列表只显示归属主食的标签；新建弹窗显示「归属分组：主食」且无父选择器；全部模式与之前一致
+
+**环境备注：** 执行期间 backend/.venv 的 dev extras（pytest 等）被外部 `uv sync`（不带 --extra dev）移除导致 spawn 失败，已用 `uv sync --extra dev` 恢复；dev 依赖在 pyproject.toml 中是 optional-dependencies（extras）而非 dependency-groups，裸 `uv sync` 会剥离——已在此记录供后续参考。
+
+**Self-Check: PASSED**（提交 11e1825 / 71fc376 存在于 dev；6 守卫测试 + build 全绿；.planning/ 未提交）
