@@ -131,6 +131,10 @@ export default function GuestOrderPage() {
   const typeLabels = { region: '种类', cuisine: '菜系', taste: '口味', season: '季节', ingredient: '食材', group: '分组', dimension: '维度', other: '其他' };
 
   const groups = categoryTypes.group || [];
+  // 浏览态顶部展示的当前分组名（「我全都要」为全量视角，显示全部菜品）
+  const currentGroupName = activeGroupId
+    ? (groups.find(g => g.id === activeGroupId)?.name ?? '全部菜品')
+    : '全部菜品';
   // 当前分组下的维度分区（内联派生树，与该页自足架构一致）：dimensions + 其 L3 children
   const activeDimensions = activeGroupId
     ? (categoryTypes.dimension || []).filter(d => d.parent_id === activeGroupId)

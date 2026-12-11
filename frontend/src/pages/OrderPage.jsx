@@ -319,14 +319,12 @@ export default function OrderPage() {
     });
   };
 
-  // 共享分组切换逻辑：换分组必须清空标签/种类/菜系（不同分组标签体系不同，遗留选择会产生矛盾结果）。
+  // 共享分组切换逻辑：换分组必须清空已选标签（不同分组标签体系不同，遗留选择会产生矛盾结果）。
   // 重新拉取由 buildParams(activeGroupId 依赖) → loadDishes → 既有 useEffect 自动触发，
   // 无需额外 effect（避免挂载/切换时双请求）。
   const applyGroupSelection = (groupId) => {
     setActiveGroupId(groupId);
     setSelectedFilters({});
-    setSelectedRegion(null);
-    setSelectedCuisine(null);
     setPage(1);
   };
 
