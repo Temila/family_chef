@@ -139,3 +139,21 @@ metrics:
 - 12 个关键文件全部存在（10 modified + 1 created test + SUMMARY 本身）
 - 3 个任务提交全部存在于 dev 分支：dbed0bc / e29115c / 552084f
 - 无意外文件删除（git diff --diff-filter=D 空）
+
+## 增量 2：全量菜单筛选分组联动
+
+**验收反馈：** 「我全都要」全量菜单模式下，高级筛选面板无法直接切换分组，必须返回入口页重选。
+
+**改动（commit `c2893a5`，仅前端两页）：**
+
+1. **共享 helper 抽取**：两页新增 `applyGroupSelection(groupId)`（OrderPage 含 `setPage(1)`，GuestOrderPage 纯前端无分页）＝ setActiveGroupId + 清空 selectedFilters/selectedRegion/selectedCuisine；`handlePickGroup`（+setStage('browse')）与 `handleBackToPick`（+setStage('pick')）改为复用，入口页行为不变。换分组统一清空已选标签/种类/菜系，避免不同分组标签体系下的矛盾筛选结果。
+2. **面板「分组」区块**：两页高级筛选面板最前（种类区块之前）新增分组区块——「全部」Chip（selected={!activeGroupId}）+ 主食/零食/饮品 Chips（selected={activeGroupId === g.id}），再次点击已选分组 Chip 取消分组。仅 groups.length > 0 时渲染；OrderPage 标签用 getTypeMeta('group').label（「分组」），GuestOrderPage 用内联 typeLabels.group。
+3. **联动效果**：点分组 Chip → 菜单立即切换（OrderPage 服务端 groups 参数经 buildParams 依赖链自动重拉取；GuestOrderPage 客户端 filteredDishes 过滤），面板其余标签区块立即切换为该分组标签体系（与入口页进入效果完全一致，activeGroupId 作用域过滤逻辑未动，靠 state 重渲染）；点「全部」/再点已选分组 → 回全量菜单，标签区块恢复全量显示。面板保持打开以便观察标签体系切换。
+
+**验证：**
+- ✅ `cd frontend && npm run build` 通过
+- ✅ 后端零改动（git diff 仅 frontend/src/pages/ 两文件，+59/-13）
+- ✅ `applyGroupSelection` 两页各 5 处（定义 + pick + back + 全部 Chip + 分组 Chip）
+- ⏸ 手动冒烟（留 UAT）：全量菜单 → 高级筛选 → 点「饮品」Chip → 菜单立即只剩饮品菜品、标签区块切为饮品体系；再点「饮品」或「全部」→ 恢复全量
+
+**Self-Check: PASSED**（提交 c2893a5 存在于 dev；仅两页面文件入库，.planning/ 未提交）
