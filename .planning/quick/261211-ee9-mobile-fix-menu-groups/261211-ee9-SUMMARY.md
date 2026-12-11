@@ -264,3 +264,19 @@ metrics:
 - ✅ 原子提交仅含 AdminCategoriesPage.jsx 一个文件；.planning/ 未提交
 
 **Self-Check: PASSED**（提交 0f10742 存在于 dev；build 通过；单文件改动）
+
+## 增量 7：修复分类页列表桌面端隐藏（mobile-card-list 误用）
+
+**根因（已确认）：** AdminCategoriesPage 两处列表容器（食材 tab 二级分类 L224、维度卡片展开后的三级标签 L298）沿用了 `mobile-card-list` class——该 class 是「PC 表格 + 移动卡片」双渲染模式的移动端容器，styles.css 在 `@media (min-width: 1024px)` 下有 `.mobile-card-list { display: none !important; }`。分类页重构（增量 4）删除了桌面表格但仍沿用此 class → 桌面端两处列表被整体隐藏：点「展开」看不到三级内容、食材 tab 看不到二级列表。**这也是增量 6 中「食材 tab 未列出二级标签」反馈的真实根因——增量 6 的接口核查只验证了数据层，漏掉 CSS 可见性层面。**
+
+**改动（commit `3c5e4ff`，仅 AdminCategoriesPage.jsx，2 行）：**
+- 两处 `<div className="mobile-card-list">` 改为普通 `<div>`（保留行内 style，如三级标签容器的 marginTop）
+- 布局走查：食材子项是 `<Card>`（自带 marginBottom inline）块级堆叠即可；三级行自带 padding/borderTop 的 flex 行直接堆叠即可——移除 class 后桌面端无 display:none 命中（展开可见），移动端行/卡片自带间距样式不回归
+- styles.css 零改动（其他管理页 AdminDishes/ChefDishes/AdminIngredients 的合法双渲染用法不受影响）
+
+**验证结果：**
+- ✅ `cd frontend && npm run build` 通过
+- ✅ grep AdminCategoriesPage.jsx 无 mobile-card-list 残留
+- ✅ diff 最小（2 行 class 移除）；原子提交仅此一个文件；.planning/ 未提交
+
+**Self-Check: PASSED**（提交 3c5e4ff 存在于 dev；build 通过；无残留）
