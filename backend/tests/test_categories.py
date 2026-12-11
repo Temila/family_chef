@@ -31,14 +31,15 @@ async def test_list_categories_by_type(client: AsyncClient, user_token: str):
 
 
 @pytest.mark.asyncio
-async def test_create_category(client: AsyncClient, admin_token: str):
-    """测试创建分类 - Phase 3 实现"""
+async def test_create_category(client: AsyncClient, admin_token: str, tree_dims):
+    """测试创建分类 - Phase 3 实现（三级树守卫：cuisine 必须挂维度节点）"""
     response = await client.post(
         "/api/categories/",
         headers={"Authorization": f"Bearer {admin_token}"},
         json={
             "name": "川菜",
             "type": "cuisine",
+            "parent_id": tree_dims["菜系"],
             "description": "四川菜系"
         }
     )

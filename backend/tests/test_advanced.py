@@ -179,14 +179,27 @@ async def test_category_list_by_type(client: AsyncClient, admin_token: str):
 
 @pytest.mark.asyncio
 async def test_category_list_with_parent(client: AsyncClient, admin_token: str):
-    """测试带父级的分类"""
+    """测试带父级的分类（三级树语义：dimension 挂 group、L3 标签挂 dimension）"""
+    from tests.conftest import test_session_factory
+    from app.models.category import Category
+
+    # 直插 L1 分组（group 由系统 seed 管理，create API 禁止手动创建）
+    async with test_session_factory() as session:
+        group = Category(name="主食", type="group", parent_id=None)
+        session.add(group)
+        await session.commit()
+        group_id = group.id
+
+    # 维度挂分组
     parent = await client.post(
         "/api/categories/",
         headers={"Authorization": f"Bearer {admin_token}"},
-        json={"name": "父级分类高级", "type": "region"},
+        json={"name": "父级分类高级", "type": "dimension", "parent_id": group_id},
     )
+    assert parent.status_code == 201
     parent_id = parent.json()["id"]
     
+    # L3 标签挂维度
     child = await client.post(
         "/api/categories/",
         headers={"Authorization": f"Bearer {admin_token}"},

@@ -87,9 +87,9 @@ async def test_dish_service_list_with_filters(db: AsyncSession):
 # ========== CategoryService ==========
 
 @pytest.mark.asyncio
-async def test_category_service_crud(db: AsyncSession):
-    """测试分类完整 CRUD"""
-    cat = await CategoryService.create_category(db, name="服务层分类", category_type="cuisine")
+async def test_category_service_crud(db: AsyncSession, tree_dims):
+    """测试分类完整 CRUD（三级树守卫：cuisine 必须挂维度节点）"""
+    cat = await CategoryService.create_category(db, name="服务层分类", category_type="cuisine", parent_id=tree_dims["菜系"])
     await db.commit()
     assert cat.name == "服务层分类"
     

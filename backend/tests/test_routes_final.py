@@ -11,12 +11,12 @@ from httpx import AsyncClient
 # ─── Dishes：更新带关联 + 删除成功 + status 缺字段 ────
 
 @pytest.mark.asyncio
-async def test_dish_update_with_relations(client: AsyncClient, chef_token: str):
+async def test_dish_update_with_relations(client: AsyncClient, chef_token: str, tree_dims):
     """更新菜品（覆盖 166-211 行的重新查询+构建响应）"""
     h = {"Authorization": f"Bearer {chef_token}"}
 
-    # 创建带分类的菜品
-    r = await client.post("/api/categories/", json={"name": "更新测试分类", "type": "cuisine"}, headers=h)
+    # 创建带分类的菜品（三级树守卫：cuisine 必须挂维度节点）
+    r = await client.post("/api/categories/", json={"name": "更新测试分类", "type": "cuisine", "parent_id": tree_dims["菜系"]}, headers=h)
     cat_id = r.json()["id"]
 
     r = await client.post("/api/dishes/", json={
@@ -108,10 +108,11 @@ async def test_order_cancel_success(client: AsyncClient, user_token: str, chef_t
 # ─── Categories：删除 + 更新完整路径 ──────────────────
 
 @pytest.mark.asyncio
-async def test_category_delete_success(client: AsyncClient, admin_token: str):
+async def test_category_delete_success(client: AsyncClient, admin_token: str, tree_dims):
     """删除分类成功（覆盖 90-110 行）"""
     h = {"Authorization": f"Bearer {admin_token}"}
-    r = await client.post("/api/categories/", json={"name": "待删分类", "type": "taste"}, headers=h)
+    # 三级树守卫：taste 必须挂维度节点
+    r = await client.post("/api/categories/", json={"name": "待删分类", "type": "taste", "parent_id": tree_dims["口味"]}, headers=h)
     cat_id = r.json()["id"]
 
     r = await client.delete(f"/api/categories/{cat_id}", headers=h)
@@ -119,10 +120,11 @@ async def test_category_delete_success(client: AsyncClient, admin_token: str):
 
 
 @pytest.mark.asyncio
-async def test_category_update_success(client: AsyncClient, admin_token: str):
+async def test_category_update_success(client: AsyncClient, admin_token: str, tree_dims):
     """更新分类成功（覆盖 58-87 行）"""
     h = {"Authorization": f"Bearer {admin_token}"}
-    r = await client.post("/api/categories/", json={"name": "更新前分类", "type": "season"}, headers=h)
+    # 三级树守卫：season 必须挂维度节点
+    r = await client.post("/api/categories/", json={"name": "更新前分类", "type": "season", "parent_id": tree_dims["季节"]}, headers=h)
     cat_id = r.json()["id"]
 
     r = await client.put(f"/api/categories/{cat_id}", json={"name": "更新后分类"}, headers=h)

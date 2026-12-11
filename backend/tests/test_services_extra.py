@@ -207,8 +207,9 @@ async def test_dish_list_with_filters(db: AsyncSession):
     await db.flush()
 
     params = PaginationParams(page=1, page_size=10)
+    # 三级树：list_dishes 筛选统一为 category_ids（不限 type，任一命中）
     dishes, total = await DishService.list_dishes(
-        db, params, cuisines=[cat.id], sort="name",
+        db, params, category_ids=[cat.id], sort="name",
     )
     assert total >= 2
 
@@ -324,26 +325,39 @@ async def test_order_list_by_status(db: AsyncSession):
 
 @pytest.mark.asyncio
 async def test_category_tree(db: AsyncSession):
-    """分类树形结构"""
-    parent = await CategoryService.create_category(db, name="中餐", category_type="cuisine")
+    """分类树形结构（三级树语义：dimension 挂 group，树按 parent 组装）"""
+    from app.models.category import Category
+
+    # group 由系统 seed 管理（create 守卫禁止），直插构造基座
+    group = Category(name="主食", type="group", parent_id=None)
+    db.add(group)
+    await db.flush()
+    parent = await CategoryService.create_category(
+        db, name="菜系", category_type="dimension", parent_id=group.id
+    )
     await db.flush()
     child = await CategoryService.create_category(
         db, name="川菜", category_type="cuisine", parent_id=parent.id
     )
     await db.flush()
 
-    tree = await CategoryService.get_category_tree(db, "cuisine")
+    # 全量树查询（三级树：group 为根，dimension 挂 group 下，L3 挂维度下；
+    # 带 type 过滤的树会把跨 type 父节点排除导致空树，故按全量断言父子装配）
+    tree = await CategoryService.get_category_tree(db)
     assert isinstance(tree, list)
-    assert len(tree) >= 1
-    # 父节点应该有 children
-    parent_node = next((n for n in tree if n["id"] == parent.id), None)
+    parent_node = next((n for n in tree if n["id"] == group.id), None)
     assert parent_node is not None
+    # 维度节点应作为分组的 children 存在
+    assert any(c["id"] == parent.id for c in parent_node["children"])
+    # 维度的 children 应包含其下 L3 标签
+    dim_node = next((n for n in parent_node["children"] if n["id"] == parent.id), None)
+    assert any(c["id"] == child.id for c in dim_node["children"])
 
 
 @pytest.mark.asyncio
-async def test_category_update(db: AsyncSession):
-    """更新分类"""
-    cat = await CategoryService.create_category(db, name="旧名", category_type="region")
+async def test_category_update(db: AsyncSession, tree_dims):
+    """更新分类（三级树守卫：region 必须挂维度节点）"""
+    cat = await CategoryService.create_category(db, name="旧名", category_type="region", parent_id=tree_dims["种类"])
     await db.flush()
 
     updated = await CategoryService.update_category(db, cat.id, name="新名")
@@ -358,8 +372,8 @@ async def test_category_update_not_found(db: AsyncSession):
 
 
 @pytest.mark.asyncio
-async def test_category_get_by_id(db: AsyncSession):
-    cat = await CategoryService.create_category(db, name="测试", category_type="taste")
+async def test_category_get_by_id(db: AsyncSession, tree_dims):
+    cat = await CategoryService.create_category(db, name="测试", category_type="taste", parent_id=tree_dims["口味"])
     await db.flush()
     found = await CategoryService.get_category_by_id(db, cat.id)
     assert found is not None
@@ -368,16 +382,16 @@ async def test_category_get_by_id(db: AsyncSession):
 
 
 @pytest.mark.asyncio
-async def test_category_delete(db: AsyncSession):
-    cat = await CategoryService.create_category(db, name="待删", category_type="season")
+async def test_category_delete(db: AsyncSession, tree_dims):
+    cat = await CategoryService.create_category(db, name="待删", category_type="season", parent_id=tree_dims["季节"])
     await db.flush()
     assert await CategoryService.delete_category(db, cat.id) is True
     assert await CategoryService.delete_category(db, 99999) is False
 
 
 @pytest.mark.asyncio
-async def test_category_list_with_filters(db: AsyncSession):
-    await CategoryService.create_category(db, name="甜", category_type="taste")
+async def test_category_list_with_filters(db: AsyncSession, tree_dims):
+    await CategoryService.create_category(db, name="甜", category_type="taste", parent_id=tree_dims["口味"])
     await db.flush()
     cats = await CategoryService.list_categories(db, category_type="taste")
     assert len(cats) >= 1

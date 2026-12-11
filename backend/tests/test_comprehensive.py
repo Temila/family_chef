@@ -298,13 +298,13 @@ async def test_preferences_get_and_update(client: AsyncClient, user_token: str, 
 # ========== 分类 ==========
 
 @pytest.mark.asyncio
-async def test_category_update_and_delete(client: AsyncClient, admin_token: str):
+async def test_category_update_and_delete(client: AsyncClient, admin_token: str, tree_dims):
     """测试更新和删除分类"""
-    # 创建
+    # 创建（三级树守卫：season 必须挂维度节点）
     resp = await client.post(
         "/api/categories/",
         headers={"Authorization": f"Bearer {admin_token}"},
-        json={"name": "分类覆盖测试", "type": "season", "description": "测试"},
+        json={"name": "分类覆盖测试", "type": "season", "parent_id": tree_dims["季节"], "description": "测试"},
     )
     assert resp.status_code == 201
     cat_id = resp.json()["id"]

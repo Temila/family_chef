@@ -102,20 +102,20 @@ async def test_refresh_token_invalid(client: AsyncClient):
 # ─── Categories 路由 ─────────────────────────────────────
 
 @pytest.mark.asyncio
-async def test_category_crud_full(client: AsyncClient, admin_token: str):
-    """分类完整 CRUD + 树形结构"""
+async def test_category_crud_full(client: AsyncClient, admin_token: str, tree_dims):
+    """分类完整 CRUD + 树形结构（三级树语义：cuisine 同维度多标签）"""
     headers = {"Authorization": f"Bearer {admin_token}"}
 
-    # 创建分类
+    # 创建分类（三级树守卫：cuisine 必须挂维度节点）
     resp = await client.post("/api/categories/", json={
-        "name": "川菜", "type": "cuisine", "sort_order": 1,
+        "name": "川菜", "type": "cuisine", "parent_id": tree_dims["菜系"], "sort_order": 1,
     }, headers=headers)
     assert resp.status_code == 201
     cat_id = resp.json()["id"]
 
-    # 创建子分类
+    # 同维度下创建第二个标签（旧「cuisine 挂 cuisine」层级已被三级树取代）
     resp = await client.post("/api/categories/", json={
-        "name": "麻辣川菜", "type": "cuisine", "parent_id": cat_id, "sort_order": 1,
+        "name": "麻辣川菜", "type": "cuisine", "parent_id": tree_dims["菜系"], "sort_order": 1,
     }, headers=headers)
     assert resp.status_code == 201
 
@@ -134,9 +134,9 @@ async def test_category_crud_full(client: AsyncClient, admin_token: str):
     assert resp.status_code == 200
     assert resp.json()["name"] == "四川菜"
 
-    # 删除
+    # 删除（region 必须挂维度节点）
     resp = await client.post("/api/categories/", json={
-        "name": "待删除分类", "type": "region",
+        "name": "待删除分类", "type": "region", "parent_id": tree_dims["种类"],
     }, headers=headers)
     del_id = resp.json()["id"]
     resp = await client.delete(f"/api/categories/{del_id}", headers=headers)

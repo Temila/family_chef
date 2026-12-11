@@ -138,6 +138,30 @@ async def db() -> AsyncGenerator[AsyncSession, None]:
 
 
 @pytest.fixture
+async def tree_dims():
+    """三级树基座（增量 4）：L1 分组「主食」+ 其下 4 个 L2 维度节点，返回 维度名→id 映射。
+
+    三级树守卫下标签（region/cuisine/taste/season）必须挂维度分类（ValueError→400），
+    需要创建标签的测试显式引入本 fixture 取维度 id。
+    group 只能由系统 seed 产生（create_category 守卫禁止），故此处直插 DB 构造等价基座。
+    """
+    from app.models.category import Category
+
+    async with test_session_factory() as session:
+        group = Category(name="主食", type="group", parent_id=None)
+        session.add(group)
+        await session.flush()
+        dims = {}
+        for dn in ("种类", "菜系", "口味", "季节"):
+            d = Category(name=dn, type="dimension", parent_id=group.id)
+            session.add(d)
+            await session.flush()
+            dims[dn] = d.id
+        await session.commit()
+        return dims
+
+
+@pytest.fixture
 async def client(db) -> AsyncGenerator[AsyncClient, None]:
     """测试 HTTP 客户端"""
     # 覆盖 get_db 依赖
