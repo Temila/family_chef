@@ -220,3 +220,29 @@ metrics:
 6. **[实现说明] get_category_tree(db, type="dimension") 返回空树**：该手工建树函数把「集合内 parent 查不到」的节点丢弃，按 type 过滤后 dimension 的父（group）不在集合 → 空结果。该组合（tree+type=dimension）无任何消费方（前端均用平铺列表），未改 service 行为，测试改用全量树断言三级装配，注释记录。
 
 **Self-Check: PASSED**（提交 13b09e9 / 7c5e069 / 08e017b / 43084f9 / 0f908b7 存在于 dev；全量 pytest 390 passed；build 通过；.planning/ 未提交）
+
+## 增量 5：迁移语义修正（主食归集/食材挂靠/清副本）
+
+**用户修正：** 增量 4 的"存量标签复制到所有分组"方案不符合预期——零食/饮品应保持维度节点空置由用户自行配置，食材分类应挂到食材分组（dev 库 8 个 ingredient 行 parent_id 为 NULL 导致管理端食材 tab 为空）。
+
+**改动（commit `8e5fe0f`，仅 backend 两文件，前端零改动）：**
+
+1. **migrate_legacy_tags_to_tree 重写**（保持幂等、纳入启动序列不变）：
+   - **修正阶段**（先于存量识别执行，对全新库/已迁移库均生效）：
+     a) `parent_id IS NULL` 的活跃 ingredient → 挂「食材」L1 分组（dev 库 8 行修复，食材 tab 为空根因）
+     b) 零食/饮品维度节点下的活跃 L3 副本连同 dish_categories **硬删**（dev 库 30 副本/22 关联；不能软删——前端按 parent 链过滤不查 is_active，软删行仍会出现在筛选与树中）
+   - **复制阶段改仅主食**：region/taste/season → 主食对应维度、cuisine → 主食.菜系（dim_map 从三分组映射收窄为主食）；零食/饮品由用户自行新建二三级分类
+   - 无存量行出口：提交修正阶段变更并打印修正统计；有存量行时修正与复制合并一次提交
+2. **create_preset_categories**：全新库 ingredient 直挂食材分组（一次到位；食材分组缺失时 parent 为 None 由迁移修正兜底）
+3. **15 个软删旧全局行（id 1-15）保持软删不动**（UI 按 parent 链渲染不显示）
+4. **test_category_tree_migration.py 更新到新语义**：`test_migration_copies_to_zhushi_only`（副本仅主食.种类/菜系，显式断言零食/饮品种类维度无副本；关联复制/软删/清理断言保留）+ 新增 `test_migration_fixes_ingredient_and_cleans_side_copies`（无父 ingredient 挂靠 / 错误副本硬删 / 无悬挂关联 / 二次执行幂等）
+
+**验证结果：**
+- ✅ `uv run pytest tests/` 全量 **391 passed / 0 failed**（新增修正用例后 +1）
+- ✅ dev 库真实迁移已由 uvicorn --reload 自动触发执行，sqlite3 检查：无父 ingredient 残留 **0**、零食/饮品维度活跃 L3 **0**、悬挂 dish_categories **0**、食材挂靠 **8**（parent_id=56）
+- ✅ 手动二次执行迁移打印「✅ 无存量平铺标签，迁移跳过」（幂等）
+- ✅ `curl /api/categories` total=**104**（60 活跃 + 44 软删，符合"约 104"预期；软删行不进任何 parent 链渲染）
+- ✅ 零食/饮品维度 children=0（sqlite + API 双确认）
+- ✅ 前端零改动确认：AdminCategoriesPage 食材 tab 渲染 `parent_id === activeGroupId`，数据修复后自动显示
+
+**Self-Check: PASSED**（提交 8e5fe0f 存在于 dev；全量 pytest 391 passed；dev 库迁移落地验证达标；.planning/ 未提交）
