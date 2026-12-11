@@ -280,3 +280,39 @@ metrics:
 - ✅ diff 最小（2 行 class 移除）；原子提交仅此一个文件；.planning/ 未提交
 
 **Self-Check: PASSED**（提交 3c5e4ff 存在于 dev；build 通过；无残留）
+
+## 增量 8：食材 tab 独立两层表达（方案 A）
+
+**背景：** 用户反馈食材页面仍提示「食材分类无第三级标签」，在「虚拟二级节点」与「食材单独两层逻辑」两个方案中采纳方案 A。
+
+**改动（commit `09fbd80`，仅 AdminCategoriesPage.jsx，+1/-4）：**
+- 删除食材 tab 的「食材分类无第三级标签」说明行
+- 食材 tab 直接平铺展示全部二级分类（肉类/蔬菜/海鲜/水果/调味品/其他/辅料/蘑菇），列表/编辑/删除/「+ 添加」全部保留
+- 其他 tab（主食/零食/饮品）与后端零改动；「食材无第三级」的既定模型不变
+
+**验证结果：**
+- ✅ `cd frontend && npm run build` 通过
+- ✅ grep 确认「无第三级」文案已清除
+- ✅ 原子提交仅含 AdminCategoriesPage.jsx
+
+**备注：** 该增量原由执行器实施，执行中因 5 小时限额中断，改动已完整落盘；由编排方复核 diff 后提交。
+
+## 增量 9：修复点菜入口四按钮无响应
+
+**用户反馈：** 点菜页面「我饿了 / 我馋了 / 我渴了 / 我全都要」四个按钮按了都没有反应。
+
+**根因（ESLint `no-undef` 定位）：**
+- `OrderPage.jsx` 的 `applyGroupSelection` 仍调用 T3 重构时已删除的 `setSelectedRegion(null)` / `setSelectedCuisine(null)`。四个入口按钮全部经由 `handlePickGroup → applyGroupSelection`，点击即抛 `ReferenceError`，后续 `setStage('browse')` 永远执行不到，表现为按钮无任何反应。
+- `GuestOrderPage.jsx` 存在同类重构残留：浏览态顶部引用的 `currentGroupName` 未定义（访客点进分组后同样会崩）。
+
+**改动（commit `66fe2bc`，OrderPage.jsx + GuestOrderPage.jsx，+5/-3）：**
+- OrderPage：`applyGroupSelection` 删除两行未定义 setter（仅保留 `setActiveGroupId` / `setSelectedFilters` / `setPage`），注释同步更新
+- GuestOrderPage：按 OrderPage 同款语义补 `currentGroupName` 派生（`groups.find(...)?.name ?? '全部菜品'`，全量视角显示「全部菜品」）
+
+**验证结果：**
+- ✅ `npx eslint OrderPage.jsx GuestOrderPage.jsx` 零错误
+- ✅ `npm run build` 通过
+- ✅ 全仓 grep 确认 `setSelectedRegion` / `setSelectedCuisine` / `selectedRegion` / `selectedCuisine` 无残留
+- ✅ 原子提交仅含两个页面文件
+
+**数据提醒：** 当前 dev 库 10 道菜品均未关联分组（dish_categories 中 group 关联=0），因此修复后点击「我饿了」会正常进入分组菜单但显示「没有找到菜品」；需在菜品管理中为菜品勾选分组后入口页才有内容。「我全都要」不受影响（全量 10 道）。
