@@ -174,6 +174,37 @@ async def create_preset_categories():
         print(f"✅ 预设分类数据创建成功 ({len(preset_categories) + len(cuisine_data)} 个分类)")
 
 
+async def create_group_categories():
+    """创建最高级分组分类（主食/零食/饮品），按 type+name 幂等。
+
+    与 create_preset_categories() 不同：preset 一旦发现任何分类就整体跳过，
+    无法为已有数据库补种 group 分类；本函数逐项按 type=group 的已有名称集合
+    判断，缺哪项补哪项（重复调用/重启服务不会重复插入）。
+    group 是最高级分类，无父（parent_id 均为 None）。
+    """
+    from app.models.category import Category
+
+    preset_groups = ["主食", "零食", "饮品"]
+
+    async with async_session_factory() as session:
+        result = await session.execute(
+            select(Category).where(Category.type == "group")
+        )
+        existing_names = {c.name for c in result.scalars().all()}
+
+        added = 0
+        for name in preset_groups:
+            if name not in existing_names:
+                session.add(Category(name=name, type="group", parent_id=None))
+                added += 1
+
+        if added > 0:
+            await session.commit()
+            print("✅ 分组分类创建成功 (主食/零食/饮品)")
+        else:
+            print("✅ 分组分类已存在，跳过")
+
+
 PRESET_INGREDIENTS = [
     ("猪肉", "肉类", ["鲜肉", "猪五花", "五花肉"]),
     ("排骨", "肉类", ["猪排骨", "肋排", "小排"]),

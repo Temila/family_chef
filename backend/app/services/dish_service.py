@@ -54,6 +54,7 @@ class DishService:
         cuisines: Optional[List[int]] = None,
         tastes: Optional[List[int]] = None,
         seasons: Optional[List[int]] = None,
+        groups: Optional[List[int]] = None,
         favorites_only: bool = False,
         sort: str = "name",
         user_id: Optional[int] = None,
@@ -205,6 +206,23 @@ class DishService:
                 )
             )
 
+        # 按最高级分组筛选（主食/零食/饮品）
+        if groups:
+            dc = aliased(DishCategory)
+            ct = aliased(Category)
+            query = query.where(
+                exists(
+                    select(dc.id).where(
+                        and_(
+                            dc.dish_id == Dish.id,
+                            dc.category_id.in_(groups),
+                            dc.category_id == ct.id,
+                            ct.type == "group",
+                        )
+                    )
+                )
+            )
+
         # 按收藏筛选
         if favorites_only and user_id:
             from app.models.favorite import Favorite
@@ -305,6 +323,22 @@ class DishService:
                             dc.category_id.in_(seasons),
                             dc.category_id == ct.id,
                             ct.type == "season",
+                        )
+                    )
+                )
+            )
+        # 按最高级分组筛选（主食/零食/饮品）— 与 seasons 同款镜像，保证 total 统计一致
+        if groups:
+            dc = aliased(DishCategory)
+            ct = aliased(Category)
+            count_query = count_query.where(
+                exists(
+                    select(dc.id).where(
+                        and_(
+                            dc.dish_id == Dish.id,
+                            dc.category_id.in_(groups),
+                            dc.category_id == ct.id,
+                            ct.type == "group",
                         )
                     )
                 )

@@ -34,6 +34,7 @@ async def list_dishes(
     cuisines: Optional[str] = Query(None, description="菜系分类 ID 列表，逗号分隔"),
     tastes: Optional[str] = Query(None, description="口味分类 ID 列表，逗号分隔"),
     seasons: Optional[str] = Query(None, description="季节分类 ID 列表，逗号分隔"),
+    groups: Optional[str] = Query(None, description="分组分类 ID 列表，逗号分隔"),
     favorites_only: bool = Query(False),
     sort: str = Query("name", description="排序方式：name, created, popular"),
     status: Optional[str] = Query(None, description="筛选状态: published, hidden, draft, all"),
@@ -52,6 +53,7 @@ async def list_dishes(
     cuisine_ids = [int(x) for x in cuisines.split(",") if x] if cuisines else None
     taste_ids = [int(x) for x in tastes.split(",") if x] if tastes else None
     season_ids = [int(x) for x in seasons.split(",") if x] if seasons else None
+    group_ids = [int(x) for x in groups.split(",") if x] if groups else None
 
     dishes, total = await dish_service.list_dishes(
         db,
@@ -61,6 +63,7 @@ async def list_dishes(
         cuisines=cuisine_ids,
         tastes=taste_ids,
         seasons=season_ids,
+        groups=group_ids,
         favorites_only=favorites_only,
         sort=sort,
         user_id=current_user.id,

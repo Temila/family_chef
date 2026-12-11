@@ -274,6 +274,7 @@ async def startup():
 
     from app.initial_data import (
         create_initial_data,
+        create_group_categories,
         create_preset_categories,
         create_preset_ingredients,
         create_seed_test_dishes,
@@ -281,6 +282,7 @@ async def startup():
 
     await create_initial_data()
     await create_preset_categories()
+    await create_group_categories()
     await create_preset_ingredients()
     await create_seed_test_dishes()
 
