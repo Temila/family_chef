@@ -1,5 +1,5 @@
 import { useState, useEffect, useRef, useCallback } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import { useAuth } from '../contexts/AuthContext';
 import { useToast } from '../contexts/ToastContext';
 import { useCategories } from '../contexts/CategoriesContext';
@@ -52,9 +52,13 @@ export default function OrderPage() {
 
   const [showFilters, setShowFilters] = useState(false);
 
-  // 入口页状态机：'pick' 选分组入口 → 'browse' 分组菜单（服务端 groups 筛选）
-  const [stage, setStage] = useState('pick');
-  const [activeGroupId, setActiveGroupId] = useState(null);
+  // 入口态/浏览态由 URL 决定：/order（入口页）→ /order?group=53（分组菜单）或 /order?group=all（我全都要）。
+  // 状态入 URL 后，浏览器前进/后退可自然地在分组菜单与入口页之间切换。
+  const [searchParams, setSearchParams] = useSearchParams();
+  const groupParam = searchParams.get('group');
+  const stage = groupParam ? 'browse' : 'pick';
+  const parsedGroupId = groupParam && groupParam !== 'all' ? Number(groupParam) : NaN;
+  const activeGroupId = Number.isFinite(parsedGroupId) ? parsedGroupId : null;
   const groups = getByType('group');
   const currentGroupName = activeGroupId
     ? (groups.find(g => g.id === activeGroupId)?.name ?? '全部菜品')
@@ -147,6 +151,18 @@ export default function OrderPage() {
     // queueMicrotask 规避 set-state-in-effect
     queueMicrotask(() => { loadMoreDishesRef.current(); });
   }, [page]);
+
+  // 浏览器前进/后退导致 URL 分组变化时，清空已选标签并回到第一页，
+  // 避免不同分组体系的筛选条件残留（首次挂载不触发）。
+  const prevGroupParamRef = useRef(groupParam);
+  useEffect(() => {
+    if (prevGroupParamRef.current === groupParam) return;
+    prevGroupParamRef.current = groupParam;
+    queueMicrotask(() => {
+      setSelectedFilters({});
+      setPage(1);
+    });
+  }, [groupParam]);
 
   const saveCart = (newCart) => {
     setCart(newCart);
@@ -319,25 +335,30 @@ export default function OrderPage() {
     });
   };
 
-  // 共享分组切换逻辑：换分组必须清空已选标签（不同分组标签体系不同，遗留选择会产生矛盾结果）。
-  // 重新拉取由 buildParams(activeGroupId 依赖) → loadDishes → 既有 useEffect 自动触发，
-  // 无需额外 effect（避免挂载/切换时双请求）。
+  // 浏览态内切换分组（筛选面板 / 分组 Chip）：替换当前历史记录，避免切换分组时堆积历史。
+  // null 表示「全部」——仍处于浏览态（URL 记作 group=all）。
   const applyGroupSelection = (groupId) => {
-    setActiveGroupId(groupId);
     setSelectedFilters({});
     setPage(1);
+    setSearchParams(
+      { group: groupId ? String(groupId) : 'all' },
+      { replace: true }
+    );
   };
 
-  // 入口页选择分组（「我全都要」传 null）→ 进入分组菜单
+  // 入口页进入浏览态：push 一条历史记录，浏览器返回键即可回到入口页。
   const handlePickGroup = (groupId) => {
-    applyGroupSelection(groupId);
-    setStage('browse');
+    setSelectedFilters({});
+    setPage(1);
+    setSearchParams({ group: groupId ? String(groupId) : 'all' });
   };
 
-  // 返回入口页：清空分组与标签筛选，回到全量视角
+  // 返回入口页：移除 URL 上的分组参数（replace 覆盖当前浏览态记录，
+  // 避免用户在下一次按返回键时又被弹回刚离开的分组菜单）。
   const handleBackToPick = () => {
-    applyGroupSelection(null);
-    setStage('pick');
+    setSelectedFilters({});
+    setPage(1);
+    setSearchParams({}, { replace: true });
   };
 
   const renderChefAvatars = (published, size = 24) => (
