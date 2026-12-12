@@ -316,3 +316,22 @@ metrics:
 - ✅ 原子提交仅含两个页面文件
 
 **数据提醒：** 当前 dev 库 10 道菜品均未关联分组（dish_categories 中 group 关联=0），因此修复后点击「我饿了」会正常进入分组菜单但显示「没有找到菜品」；需在菜品管理中为菜品勾选分组后入口页才有内容。「我全都要」不受影响（全量 10 道）。
+
+## 增量 10：入口页/分组页状态入 URL（浏览器返回键回到入口）
+
+**用户反馈：** /order 选定某一分类后，希望浏览器返回按钮能回到四个按钮的入口界面（原来 stage 是组件内部 state，按浏览器返回会直接离开点菜页）。
+
+**改动（commit `262126a`，仅 OrderPage.jsx，+35/-14）：**
+- 入口态/浏览态改由 URL 派生：`/order` = 入口页；`/order?group=53` = 主食分组菜单；`/order?group=all` = 「我全都要」全量浏览态
+- `stage` / `activeGroupId` 不再用 useState，而是从 `useSearchParams()` 派生（非法/缺失参数回退为入口态/全部菜品）
+- 入口页点按钮（`handlePickGroup`）：push 一条历史记录 → 浏览器返回键自然回到 `/order` 入口页
+- 浏览态内切换分组（筛选面板「全部」/ 分组 Chip，`applyGroupSelection`）：`replace` 当前记录，避免反复切换分组堆积历史
+- 页内返回箭头（`handleBackToPick`）：replace 为 `/order`，避免按返回键又被弹回刚离开的分组
+- 新增 URL 分组变化同步 effect：浏览器前进/后退时清空已选标签并回到第一页（ref 记录上一次参数，首次挂载不触发），防止跨分组筛选条件残留
+
+**验证结果：**
+- ✅ `npx eslint src/pages/OrderPage.jsx` 零错误
+- ✅ `npm run build` 通过
+- ✅ 无 `setStage` / `setActiveGroupId` 残留；浏览器返回/前进路径走查通过（入口→分组 push；分组切换 replace；返回→入口）
+
+**说明：** 访客页（GuestOrderPage）本轮未改，仍为组件内状态；如需要同样支持浏览器返回，可后续按同款方案同步。
