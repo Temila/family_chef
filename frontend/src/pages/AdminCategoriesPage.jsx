@@ -11,7 +11,6 @@ import Input from '../components/primitives/Input';
 import Button from '../components/primitives/Button';
 import Chip from '../components/primitives/Chip';
 import Modal from '../components/composites/Modal';
-import Icon from '../components/primitives/Icon';
 
 // 维度名 → L3 标签语义 type 映射（维度下新增标签时按所属维度决定 type）
 const DIMENSION_TYPE_MAP = {
@@ -21,9 +20,12 @@ const DIMENSION_TYPE_MAP = {
   '季节': 'season',
 };
 
+// L1 大类 tabs 展示顺序固定：主食 → 零食 → 饮品 → 食材
+const GROUP_TAB_ORDER = ['主食', '零食', '饮品', '食材'];
+
 export default function AdminCategoriesPage() {
   const { showToast } = useToast();
-  const { getTypeMeta, reload } = useCategories();
+  const { reload } = useCategories();
 
   const [allCategories, setAllCategories] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -60,12 +62,15 @@ export default function AdminCategoriesPage() {
   useEffect(() => {
     if (activeGroupId === null && allCategories.length > 0) {
       const firstGroup = allCategories.find(c => c.type === 'group');
-      if (firstGroup) setActiveGroupId(firstGroup.id);
+      // queueMicrotask 规避 set-state-in-effect
+      if (firstGroup) queueMicrotask(() => { setActiveGroupId(firstGroup.id); });
     }
   }, [allCategories, activeGroupId]);
 
-  // L1 分组 tabs 数据源（主食/零食/饮品/食材）
-  const groups = allCategories.filter(c => c.type === 'group');
+  // L1 分组 tabs 数据源——顺序固定：主食 → 零食 → 饮品 → 食材（不依赖接口返回顺序）
+  const groups = GROUP_TAB_ORDER
+    .map(name => allCategories.find(c => c.type === 'group' && c.name === name))
+    .filter(Boolean);
   const activeGroup = groups.find(g => g.id === activeGroupId) || null;
   const isIngredientTab = activeGroup?.name === '食材';
 
@@ -221,24 +226,20 @@ export default function AdminCategoriesPage() {
             <div>
               {ingredientChildren.map(item => (
                 <Card key={item.id} variant="elevated" style={{ marginBottom: 'var(--md-spacing-2)'}}>
-                  <div className="flex items-center gap-3 mb-4">
-                    <div style={{ flex: 1 }}>
-                      <div style={{ fontWeight: 600 }}>{item.name}</div>
-                      <div style={{ fontSize: '0.8rem', color: 'var(--md-color-on-surface-variant)' }}>
-                        {getTypeMeta(item.type).label}
-                      </div>
+                  {/* 单行布局：类型名左对齐，编辑/删除按钮右对齐且固定等宽；容器宽度不够时按钮整组换行 */}
+                  <div style={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 'var(--md-spacing-2)' }}>
+                    <div style={{ flex: 1, minWidth: '6rem', fontWeight: 600 }}>{item.name}</div>
+                    <div style={{ display: 'flex', gap: 'var(--md-spacing-2)', marginLeft: 'auto' }}>
+                      <Button variant="outlined" size="sm" onClick={() => openEdit(item)} style={{ width: 72 }}>编辑</Button>
+                      <Button
+                        variant="outlined"
+                        size="sm"
+                        onClick={() => handleDelete(item.id)}
+                        style={{ width: 72, borderColor: 'var(--md-color-error)', color: 'var(--md-color-error)' }}
+                      >
+                        删除
+                      </Button>
                     </div>
-                  </div>
-                  <div className="flex gap-3">
-                    <Button variant="outlined" size="sm" className="flex-1" onClick={() => openEdit(item)}>编辑</Button>
-                    <Button
-                      variant="outlined"
-                      size="sm"
-                      onClick={() => handleDelete(item.id)}
-                      style={{ borderColor: 'var(--md-color-error)', color: 'var(--md-color-error)' }}
-                    >
-                      删除
-                    </Button>
                   </div>
                 </Card>
               ))}

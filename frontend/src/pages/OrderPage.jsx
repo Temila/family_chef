@@ -25,6 +25,9 @@ const ENTRY_GROUPS = [
   { name: '饮品', label: '我渴了', icon: 'local-cafe' },
 ];
 
+// 本地日期格式化为 YYYY-MM-DD（用餐日期默认值/日期选择器最小可选日期共用）
+const fmtLocalDate = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+
 export default function OrderPage() {
   const navigate = useNavigate();
   const { user } = useAuth();
@@ -225,16 +228,11 @@ export default function OrderPage() {
 
   const cartCount = cart.reduce((sum, item) => sum + item.quantity, 0);
 
-  const getDefaultMeal = () => {
-    const now = new Date();
-    const h = now.getHours();
-    const fmt = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
-    if (h >= 7 && h < 12) return { date: fmt(now), type: 'lunch' };
-    if (h >= 12 && h < 18) return { date: fmt(now), type: 'dinner' };
-    const tomorrow = new Date(now);
-    tomorrow.setDate(tomorrow.getDate() + 1);
-    return { date: fmt(tomorrow), type: 'breakfast' };
-  };
+  // 「今天」（YYYY-MM-DD）：用餐日期默认值与日期选择器最小可选日期（每次渲染取当日，避免跨天停留页面后过期）
+  const todayStr = fmtLocalDate(new Date());
+
+  // 用餐时间默认值：日期固定选中今天；餐次按当前时段给合理默认（午前→午餐，午后→晚餐）
+  const getDefaultMeal = () => ({ date: todayStr, type: new Date().getHours() < 12 ? 'lunch' : 'dinner' });
 
   const handleConfirmOrder = () => {
     if (cart.length === 0) {
@@ -724,30 +722,17 @@ export default function OrderPage() {
             </Button>,
           ]}
         >
-          {/* SC-10: select 保留 .form-input */}
+          {/* SC-10: select/日期输入保留 .form-input */}
           <div style={{ marginBottom: 'var(--md-spacing-4)'}}>
             <label style={{ display: 'block', fontSize: '0.85rem', fontWeight: 500, color: 'var(--md-color-on-surface-variant)', marginBottom: 'var(--md-spacing-1)'}}>用餐时间</label>
-            <div style={{ display: 'flex', flexWrap: 'wrap', gap: 'var(--md-spacing-1)', marginBottom: 'var(--md-spacing-2)'}}>
-              {(() => {
-                const today = new Date();
-                const fmt = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
-                const weekday = (d) => ['周日','周一','周二','周三','周四','周五','周六'][d.getDay()];
-                const dates = Array.from({ length: 7 }, (_, i) => {
-                  const d = new Date(today);
-                  d.setDate(d.getDate() + i);
-                  return { value: fmt(d), label: i === 0 ? '今天' : i === 1 ? '明天' : i === 2 ? '后天' : `${d.getMonth()+1}/${d.getDate()}`, sub: i === 0 ? '' : weekday(d) };
-                });
-                return dates.map(d => (
-                  <Chip variant="filter" selected={mealDate === d.value}
-                    key={d.value}
-                    onClick={() => { setMealDate(d.value); if (mealType === 'now') setMealType(''); }}
-                  >
-                    <span>{d.label}</span>
-                    {d.sub && <span style={{ fontSize: '0.65rem', opacity: 0.7 }}>{d.sub}</span>}
-                  </Chip>
-                ));
-              })()}
-            </div>
+            <input
+              type="date"
+              className="form-input"
+              value={mealDate}
+              min={todayStr}
+              onChange={(e) => { setMealDate(e.target.value); if (mealType === 'now' && e.target.value !== todayStr) setMealType(''); }}
+              style={{ marginBottom: 'var(--md-spacing-2)' }}
+            />
             <select
               className="form-input"
               value={mealType}
@@ -756,7 +741,7 @@ export default function OrderPage() {
               <option value="breakfast">早餐</option>
               <option value="lunch">午餐</option>
               <option value="dinner">晚餐</option>
-              {(() => { const t = new Date(); return mealDate === `${t.getFullYear()}-${String(t.getMonth()+1).padStart(2,'0')}-${String(t.getDate()).padStart(2,'0')}`; })() && <option value="now">现在就想吃</option>}
+              {mealDate === todayStr && <option value="now">现在就想吃</option>}
             </select>
           </div>
           <div style={{ marginTop: 'var(--md-spacing-4)', padding: 'var(--md-spacing-3)', background: 'var(--md-color-surface-container)', borderRadius: 'var(--md-radius-sm)' }}>
