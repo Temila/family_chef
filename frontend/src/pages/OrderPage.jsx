@@ -16,6 +16,7 @@ import Icon from '../components/primitives/Icon';
 import Chip from '../components/primitives/Chip';
 import Modal from '../components/composites/Modal';
 import Sheet from '../components/composites/Sheet';
+import DatePickerSheet from '../components/composites/DatePickerSheet';
 
 // 点菜入口页静态配置：意图文案 → 分组分类名（按 name 与后端 seed 的 group 分类匹配，
 // 找不到对应分类时该按钮不渲染；「我全都要」始终渲染）
@@ -72,6 +73,8 @@ export default function OrderPage() {
   const [chefPickerChefs, setChefPickerChefs] = useState([]);
 
   const [showConfirmModal, setShowConfirmModal] = useState(false);
+  // 用餐日期选择弹层（自绘日历，替代原生 date input 在移动弹窗内的兼容性问题）
+  const [showDatePicker, setShowDatePicker] = useState(false);
 
   const observer = useRef();
   const lastDishRef = useCallback(node => {
@@ -735,9 +738,7 @@ export default function OrderPage() {
           {/* SC-10: select/日期输入保留 .form-input */}
           <div style={{ marginBottom: 'var(--md-spacing-4)'}}>
             <label style={{ display: 'block', fontSize: '0.85rem', fontWeight: 500, color: 'var(--md-color-on-surface-variant)', marginBottom: 'var(--md-spacing-1)'}}>用餐时间</label>
-            {/* 用餐日期：快捷片（今天/明天/后天）+ 日期选择字段。
-                字段视觉层展示友好文案（今天 · 12月15日 周二），原生日期输入透明覆盖整块区域——
-                点击任意位置直接唤起系统日期选择器（移动端原生滚轮/日历，触控体验最好，无需第三方库） */}
+            {/* 用餐日期：快捷片（今天/明天/后天）+ 日期选择字段（点按打开自绘日历弹层） */}
             <div style={{ display: 'flex', gap: 'var(--md-spacing-2)', marginBottom: 'var(--md-spacing-2)' }}>
               {[0, 1, 2].map(offset => {
                 const d = new Date();
@@ -753,19 +754,18 @@ export default function OrderPage() {
                 );
               })}
             </div>
-            <div style={{ position: 'relative', marginBottom: 'var(--md-spacing-2)' }}>
-              <div className="form-input" style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', cursor: 'pointer' }}>
-                <span style={{ fontSize: '1rem' }}>{mealDateLabel}</span>
-                <Icon name="event" size={22} />
-              </div>
-              <input
-                type="date"
-                value={mealDate}
-                min={todayStr}
-                onChange={(e) => { setMealDate(e.target.value); if (mealType === 'now' && e.target.value !== todayStr) setMealType(''); }}
-                aria-label="选择用餐日期"
-                style={{ position: 'absolute', inset: 0, width: '100%', height: '100%', opacity: 0, border: 'none', padding: 0, margin: 0, fontSize: '16px' }}
-              />
+            {/* 日期选择字段：点按打开自绘日历弹层（移动端底部 sheet，桌面居中 modal） */}
+            <div
+              className="field-trigger"
+              role="button"
+              tabIndex={0}
+              aria-label="选择用餐日期"
+              onClick={() => setShowDatePicker(true)}
+              onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') setShowDatePicker(true); }}
+              style={{ justifyContent: 'space-between', marginBottom: 'var(--md-spacing-2)', color: 'var(--md-color-on-surface)' }}
+            >
+              <span style={{ fontSize: '1rem' }}>{mealDateLabel}</span>
+              <Icon name="event" size={22} />
             </div>
             <select
               className="form-input"
@@ -794,6 +794,15 @@ export default function OrderPage() {
           </div>
         </Modal>
       )}
+
+      {/* 用餐日期选择弹层：与确认订单弹窗平级渲染（避免嵌套弹层的焦点/裁剪问题） */}
+      <DatePickerSheet
+        open={showDatePicker}
+        onClose={() => setShowDatePicker(false)}
+        value={mealDate}
+        min={todayStr}
+        onChange={(v) => { setMealDate(v); if (mealType === 'now' && v !== todayStr) setMealType(''); }}
+      />
 
       <BottomBar />
     </div>
