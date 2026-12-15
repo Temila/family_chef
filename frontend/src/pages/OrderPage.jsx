@@ -231,6 +231,16 @@ export default function OrderPage() {
   // 「今天」（YYYY-MM-DD）：用餐日期默认值与日期选择器最小可选日期（每次渲染取当日，避免跨天停留页面后过期）
   const todayStr = fmtLocalDate(new Date());
 
+  // 日期字段的友好文案：今天/明天/后天 · 12月15日 周二
+  const mealDateLabel = (() => {
+    if (!mealDate) return '请选择用餐日期';
+    const d = new Date(`${mealDate}T00:00:00`);
+    const weekday = ['周日', '周一', '周二', '周三', '周四', '周五', '周六'][d.getDay()];
+    const diff = Math.round((d - new Date(`${todayStr}T00:00:00`)) / 86400000);
+    const prefix = diff === 0 ? '今天' : diff === 1 ? '明天' : diff === 2 ? '后天' : '';
+    return `${prefix ? `${prefix} · ` : ''}${d.getMonth() + 1}月${d.getDate()}日 ${weekday}`;
+  })();
+
   // 用餐时间默认值：日期固定选中今天；餐次按当前时段给合理默认（午前→午餐，午后→晚餐）
   const getDefaultMeal = () => ({ date: todayStr, type: new Date().getHours() < 12 ? 'lunch' : 'dinner' });
 
@@ -725,14 +735,38 @@ export default function OrderPage() {
           {/* SC-10: select/日期输入保留 .form-input */}
           <div style={{ marginBottom: 'var(--md-spacing-4)'}}>
             <label style={{ display: 'block', fontSize: '0.85rem', fontWeight: 500, color: 'var(--md-color-on-surface-variant)', marginBottom: 'var(--md-spacing-1)'}}>用餐时间</label>
-            <input
-              type="date"
-              className="form-input"
-              value={mealDate}
-              min={todayStr}
-              onChange={(e) => { setMealDate(e.target.value); if (mealType === 'now' && e.target.value !== todayStr) setMealType(''); }}
-              style={{ marginBottom: 'var(--md-spacing-2)' }}
-            />
+            {/* 用餐日期：快捷片（今天/明天/后天）+ 日期选择字段。
+                字段视觉层展示友好文案（今天 · 12月15日 周二），原生日期输入透明覆盖整块区域——
+                点击任意位置直接唤起系统日期选择器（移动端原生滚轮/日历，触控体验最好，无需第三方库） */}
+            <div style={{ display: 'flex', gap: 'var(--md-spacing-2)', marginBottom: 'var(--md-spacing-2)' }}>
+              {[0, 1, 2].map(offset => {
+                const d = new Date();
+                d.setDate(d.getDate() + offset);
+                const value = fmtLocalDate(d);
+                const label = offset === 0 ? '今天' : offset === 1 ? '明天' : '后天';
+                return (
+                  <Chip key={value} variant="filter" selected={mealDate === value}
+                    onClick={() => { setMealDate(value); if (mealType === 'now' && value !== todayStr) setMealType(''); }}
+                  >
+                    {label}
+                  </Chip>
+                );
+              })}
+            </div>
+            <div style={{ position: 'relative', marginBottom: 'var(--md-spacing-2)' }}>
+              <div className="form-input" style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', cursor: 'pointer' }}>
+                <span style={{ fontSize: '1rem' }}>{mealDateLabel}</span>
+                <Icon name="event" size={22} />
+              </div>
+              <input
+                type="date"
+                value={mealDate}
+                min={todayStr}
+                onChange={(e) => { setMealDate(e.target.value); if (mealType === 'now' && e.target.value !== todayStr) setMealType(''); }}
+                aria-label="选择用餐日期"
+                style={{ position: 'absolute', inset: 0, width: '100%', height: '100%', opacity: 0, border: 'none', padding: 0, margin: 0, fontSize: '16px' }}
+              />
+            </div>
             <select
               className="form-input"
               value={mealType}
